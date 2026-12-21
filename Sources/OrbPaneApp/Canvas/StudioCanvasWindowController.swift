@@ -978,10 +978,10 @@ private struct DraggableEmbeddedObjectView: View {
     @State private var isPlayingLocalVideo: Bool = false
     @State private var isHovered: Bool = false
 
-    private var isFramelessVector: Bool {
+    private var preservesAspectRatioOnResize: Bool {
         switch object.kind {
-        case .shape, .arrow, .line: return true
-        default: return false
+        case .image, .video, .youtube: return true
+        case .shape, .arrow, .line, .textbox: return false
         }
     }
 
@@ -989,77 +989,57 @@ private struct DraggableEmbeddedObjectView: View {
         let screenY = object.docY - scrollOffsetY
         let centerX = object.docX + object.width / 2.0
         let centerY = screenY + object.height / 2.0
-        let showVectorHandles = !isRecording && (isHovered || dragStartDocX != nil || resizeStartW != nil || rotateStartAngle != nil)
+        let showControls = !isRecording && (isHovered || dragStartDocX != nil || resizeStartW != nil || rotateStartAngle != nil)
 
         ZStack(alignment: .bottomTrailing) {
-            if isFramelessVector {
-                // Pure frameless Shape / Arrow / Line: zero background, zero header bar, zero outer box outline
-                mediaBody
-                    .frame(width: object.width, height: object.height)
-                    .background(Color.clear)
-            } else {
-                VStack(spacing: 0) {
-                    // Crisp drag handle bar (click & hold anywhere on bar or image to move!)
-                    HStack(spacing: 6) {
-                        Text(headerTitle)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(palette.buttonForeground)
-                            .lineLimit(1)
-                        Spacer()
-                        if case .video = object.kind, let player {
-                            Button(isPlayingLocalVideo ? "Pause" : "Play") {
-                                if isPlayingLocalVideo {
-                                    player.pause()
-                                } else {
-                                    player.play()
-                                }
-                                isPlayingLocalVideo.toggle()
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(palette.buttonForeground)
-                        }
-                        Button("↺") {
-                            onUpdateRotation(object.rotationDegrees - 15.0)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                        .help("Rotate counter-clockwise 15°")
-
-                        Button("↻") {
-                            onUpdateRotation(object.rotationDegrees + 15.0)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                        .help("Rotate clockwise 15°")
-
-                        Button("×") {
-                            onRemove()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(palette.buttonBackground)
-                    .contentShape(Rectangle())
-                    .highPriorityGesture(moveGesture)
-
-                    // Media content upscaled to highest possible quality
-                    mediaBody
-                        .frame(width: object.width, height: max(60, object.height - 24))
-                        .clipped()
-                }
+            // Pure frameless rendering for ALL embedded objects:
+            // zero outer background, zero header bar, zero rectangular border.
+            mediaBody
                 .frame(width: object.width, height: object.height)
-                .background(palette.windowBackground)
-                .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1.5))
+                .background(Color.clear)
+
+            // Top-left hover drag handle (ensures YouTube, Video, and Textbox objects can always be repositioned effortlessly)
+            if showControls {
+                Circle()
+                    .fill(palette.buttonBackground)
+                    .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                    )
+                    .contentShape(Circle())
+                    .highPriorityGesture(moveGesture)
+                    .help("Drag to reposition")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
 
-            // Frameless vector delete button (top-right, visible on hover only and hidden during recording)
-            if isFramelessVector && showVectorHandles {
+            // Top-center Play/Pause pill for embedded local videos (hover-only, hidden during live recording)
+            if showControls, case .video = object.kind, let player {
+                Button(isPlayingLocalVideo ? "Pause" : "Play") {
+                    if isPlayingLocalVideo {
+                        player.pause()
+                    } else {
+                        player.play()
+                    }
+                    isPlayingLocalVideo.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(palette.buttonForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(palette.buttonBackground)
+                        .overlay(Capsule().stroke(palette.buttonForeground, lineWidth: 1))
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+
+            // Top-right delete button (hover-only, hidden during recording)
+            if showControls {
                 Button {
                     onRemove()
                 } label: {
@@ -1078,7 +1058,7 @@ private struct DraggableEmbeddedObjectView: View {
             }
 
             // Bottom-left 360° free-rotation handle (drag clockwise or counter-clockwise; double-click to reset to 0°)
-            if !isFramelessVector || showVectorHandles {
+            if showControls {
                 Circle()
                     .fill(palette.buttonBackground)
                     .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
@@ -1113,8 +1093,8 @@ private struct DraggableEmbeddedObjectView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
 
-            // Corner resize handle (free width & height resize for frameless shapes/arrows/lines, aspect-preserving for media)
-            if !isFramelessVector || showVectorHandles {
+            // Bottom-right corner resize handle
+            if showControls {
                 Circle()
                     .fill(palette.buttonBackground)
                     .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
@@ -1137,11 +1117,11 @@ private struct DraggableEmbeddedObjectView: View {
                                 let nextW = min(max(baseW + value.translation.width, 140), max(200, canvasSize.width - object.docX))
                                 let maxH = clampVerticallyToCanvas ? max(100, canvasSize.height - object.docY) : 720
                                 let nextH: CGFloat
-                                if isFramelessVector {
-                                    nextH = min(max(baseH + value.translation.height, 100), maxH)
-                                } else {
+                                if preservesAspectRatioOnResize {
                                     let ratio = baseH / max(baseW, 1)
-                                    nextH = min(max(nextW * ratio, 110), maxH)
+                                    nextH = min(max(nextW * ratio, 100), maxH)
+                                } else {
+                                    nextH = min(max(baseH + value.translation.height, 100), maxH)
                                 }
                                 onUpdateFrame(object.docX, object.docY, nextW, nextH)
                             }
@@ -1194,10 +1174,12 @@ private struct DraggableEmbeddedObjectView: View {
         case .textbox(let text):
             AutoSizingTextboxEditor(
                 text: text,
-                boxSize: CGSize(width: object.width, height: max(60, object.height - 24)),
+                boxSize: CGSize(width: object.width, height: object.height),
                 fontFamilyRaw: fontFamilyRaw,
                 fontColorHex: fontColorHex,
                 colorScheme: colorScheme,
+                isTransparentBackground: true,
+                centeredAlignment: false,
                 onTextChanged: onUpdateTextbox
             )
         case .line:
