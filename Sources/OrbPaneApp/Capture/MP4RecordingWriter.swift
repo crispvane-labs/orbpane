@@ -1,0 +1,191 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import OrbPaneCore
+
+public enum RecordingWriterError: LocalizedError {
+    case failedToCreateWriter(String)
+    case failedToStartWriting(String)
+    case noFramesRecorded
+    case finishFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .failedToCreateWriter(let msg): return "Could not initialize MP4 writer: \(msg)"
+        case .failedToStartWriting(let msg): return "Could not start writing MP4: \(msg)"
+        case .noFramesRecorded: return "No video frames were captured. Check Screen Recording permission in System Settings."
+        case .finishFailed(let msg): return "Failed to finalize MP4 file: \(msg)"
+        }
+    }
+}
+
+private struct UncheckedSampleBuffer: @unchecked Sendable {
+    let value: CMSampleBuffer
+}
+
+public final class MP4RecordingWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.crispvanelabs.orbpane.mp4writer", qos: .userInitiated)
+    private let outputURL: URL
+    private let writer: AVAssetWriter
+    private let videoInput: AVAssetWriterInput
+    private let systemAudioInput: AVAssetWriterInput?
+    private let micAudioInput: AVAssetWriterInput?
+
+    private var sessionStarted = false
+    private var videoFrameCount = 0
+    private var isFinished = false
+
+    public init(
+        outputURL: URL,
+        configuration: YouTubeExportConfiguration,
+        includeSystemAudio: Bool,
+        includeMicrophone: Bool
+    ) throws {
+        self.outputURL = outputURL
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+
+        do {
+            self.writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        } catch {
+            throw RecordingWriterError.failedToCreateWriter(error.localizedDescription)
+        }
+
+        self.writer.shouldOptimizeForNetworkUse = configuration.optimizeForNetworkUse
+
+        let vInput = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: configuration.makeVideoOutputSettings()
+        )
+        vInput.expectsMediaDataInRealTime = true
+        guard writer.canAdd(vInput) else {
+            throw RecordingWriterError.failedToCreateWriter("Video settings not supported by AVAssetWriter.")
+        }
+        writer.add(vInput)
+        self.videoInput = vInput
+
+        if includeSystemAudio {
+            let sAudio = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: configuration.makeAudioOutputSettings()
+            )
+            sAudio.expectsMediaDataInRealTime = true
+            if writer.canAdd(sAudio) {
+                writer.add(sAudio)
+                self.systemAudioInput = sAudio
+            } else {
+                self.systemAudioInput = nil
+            }
+        } else {
+            self.systemAudioInput = nil
+        }
+
+        if includeMicrophone {
+            let mAudio = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: configuration.makeAudioOutputSettings()
+            )
+            mAudio.expectsMediaDataInRealTime = true
+            if writer.canAdd(mAudio) {
+                writer.add(mAudio)
+                self.micAudioInput = mAudio
+            } else {
+                self.micAudioInput = nil
+            }
+        } else {
+            self.micAudioInput = nil
+        }
+
+        guard writer.startWriting() else {
+            throw RecordingWriterError.failedToStartWriting(writer.error?.localizedDescription ?? "Unknown error")
+        }
+    }
+
+    public func appendVideo(_ sampleBuffer: CMSampleBuffer) {
+        guard CMSampleBufferIsValid(sampleBuffer),
+              CMSampleBufferDataIsReady(sampleBuffer),
+              CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
+            return
+        }
+
+        let box = UncheckedSampleBuffer(value: sampleBuffer)
+        queue.async { [weak self] in
+            guard let self, !self.isFinished, self.writer.status == .writing else { return }
+            let pts = CMSampleBufferGetPresentationTimeStamp(box.value)
+            if !self.sessionStarted {
+                self.writer.startSession(atSourceTime: pts)
+                self.sessionStarted = true
+            }
+            if self.videoInput.isReadyForMoreMediaData {
+                if self.videoInput.append(box.value) {
+                    self.videoFrameCount += 1
+                }
+            }
+        }
+    }
+
+    public func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        let box = UncheckedSampleBuffer(value: sampleBuffer)
+        queue.async { [weak self] in
+            guard let self,
+                  !self.isFinished,
+                  self.sessionStarted,
+                  self.writer.status == .writing,
+                  let input = self.systemAudioInput,
+                  input.isReadyForMoreMediaData else { return }
+            input.append(box.value)
+        }
+    }
+
+    public func appendMicrophoneAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        let box = UncheckedSampleBuffer(value: sampleBuffer)
+        queue.async { [weak self] in
+            guard let self,
+                  !self.isFinished,
+                  self.sessionStarted,
+                  self.writer.status == .writing,
+                  let input = self.micAudioInput,
+                  input.isReadyForMoreMediaData else { return }
+            input.append(box.value)
+        }
+    }
+
+    public func finish() async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: RecordingWriterError.finishFailed("Writer deallocated"))
+                    return
+                }
+                guard !self.isFinished else {
+                    continuation.resume(returning: self.outputURL)
+                    return
+                }
+                self.isFinished = true
+
+                if !self.sessionStarted || self.videoFrameCount == 0 {
+                    self.writer.cancelWriting()
+                    try? FileManager.default.removeItem(at: self.outputURL)
+                    continuation.resume(throwing: RecordingWriterError.noFramesRecorded)
+                    return
+                }
+
+                self.videoInput.markAsFinished()
+                self.systemAudioInput?.markAsFinished()
+                self.micAudioInput?.markAsFinished()
+
+                self.writer.finishWriting {
+                    if self.writer.status == .completed {
+                        continuation.resume(returning: self.outputURL)
+                    } else {
+                        let msg = self.writer.error?.localizedDescription ?? "Writer status \(self.writer.status.rawValue)"
+                        continuation.resume(throwing: RecordingWriterError.finishFailed(msg))
+                    }
+                }
+            }
+        }
+    }
+}

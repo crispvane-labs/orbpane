@@ -121,7 +121,10 @@ public enum CanvasMode: String, Codable, CaseIterable, Sendable, Identifiable {
 public struct AppSettings: Codable, Equatable, Sendable {
     public var appearanceMode: AppearanceMode
     public var captureMode: CaptureMode
+    public var customRegion: NormalizedRegionRect
     public var youtubeResolution: YouTubeResolution
+    public var youtubeCodec: YouTubeVideoCodec
+    public var youtubeFrameRate: Int
     public var recordSystemAudio: Bool
     public var recordMicrophone: Bool
 
@@ -151,7 +154,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         appearanceMode: AppearanceMode = .auto,
         captureMode: CaptureMode = .fullScreen,
+        customRegion: NormalizedRegionRect = NormalizedRegionRect(),
         youtubeResolution: YouTubeResolution = .hd1080p,
+        youtubeCodec: YouTubeVideoCodec = .h264,
+        youtubeFrameRate: Int = 30,
         recordSystemAudio: Bool = true,
         recordMicrophone: Bool = true,
         virtualPointerEnabled: Bool = true,
@@ -175,7 +181,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     ) {
         self.appearanceMode = appearanceMode
         self.captureMode = captureMode
+        self.customRegion = customRegion
         self.youtubeResolution = youtubeResolution
+        self.youtubeCodec = youtubeCodec
+        self.youtubeFrameRate = youtubeFrameRate == 60 ? 60 : 30
         self.recordSystemAudio = recordSystemAudio
         self.recordMicrophone = recordMicrophone
         self.virtualPointerEnabled = virtualPointerEnabled

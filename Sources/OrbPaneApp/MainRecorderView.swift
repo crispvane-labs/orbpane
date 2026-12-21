@@ -4,15 +4,18 @@ import OrbPaneCore
 public struct MainRecorderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var settingsStore: AppSettingsStore
+    @ObservedObject public var captureEngine: ScreenCaptureEngine
     public let onOpenSettings: () -> Void
     public let onAppearanceChanged: (AppearanceMode) -> Void
 
     public init(
         settingsStore: AppSettingsStore,
+        captureEngine: ScreenCaptureEngine,
         onOpenSettings: @escaping () -> Void,
         onAppearanceChanged: @escaping (AppearanceMode) -> Void
     ) {
         self.settingsStore = settingsStore
+        self.captureEngine = captureEngine
         self.onOpenSettings = onOpenSettings
         self.onAppearanceChanged = onAppearanceChanged
     }
@@ -23,6 +26,7 @@ public struct MainRecorderView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerSection(palette: palette)
+                recordingControlsSection(palette: palette)
                 captureModeSection(palette: palette)
                 resolutionSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
@@ -34,7 +38,10 @@ public struct MainRecorderView: View {
         }
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
-        .frame(minWidth: 740, minHeight: 560)
+        .frame(minWidth: 780, minHeight: 620)
+        .task {
+            await captureEngine.refreshSources()
+        }
     }
 
     private func headerSection(palette: MonochromePalette) -> some View {
@@ -43,7 +50,7 @@ public struct MainRecorderView: View {
                 Text("OrbPane")
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(palette.primaryText)
-                Text("Local-first macOS screen recorder — Feature 1 Shell & Persistent Settings")
+                Text("Local-first macOS screen recorder — YouTube MP4 (4K / 1080p / 720p)")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.secondaryText)
             }
@@ -52,15 +59,127 @@ public struct MainRecorderView: View {
         }
     }
 
+    private func recordingControlsSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Recording Controls & Output", palette: palette) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    if captureEngine.isRecording {
+                        MonochromeButton(
+                            "Stop Recording (\(captureEngine.formattedElapsedTime))",
+                            isActive: true
+                        ) {
+                            Task { await captureEngine.stopRecording() }
+                        }
+                    } else {
+                        MonochromeButton("Start Recording", isActive: false) {
+                            Task { await captureEngine.startRecording(settings: settingsStore.settings) }
+                        }
+                    }
+
+                    MonochromeButton("Refresh Sources", isActive: false) {
+                        Task { await captureEngine.refreshSources() }
+                    }
+
+                    MonochromeButton("Choose Output Folder", isActive: captureEngine.outputFolderURL != nil) {
+                        captureEngine.chooseOutputFolder()
+                    }
+                }
+
+                if let folder = captureEngine.outputFolderURL {
+                    Text("Output folder: \(folder.path)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else {
+                    Text("Output folder: Not selected yet (will prompt when starting recording)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                }
+
+                Text("Status: \(captureEngine.statusMessage)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+
+                if let err = captureEngine.errorMessage {
+                    Text("Notice: \(err)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(palette.borderColor, lineWidth: 1.5)
+                        )
+                }
+
+                if let lastURL = captureEngine.lastRecordedURL {
+                    HStack(spacing: 10) {
+                        MonochromeButton("Reveal in Finder", isActive: false) {
+                            captureEngine.revealLastRecordingInFinder()
+                        }
+                        MonochromeButton("Save As…", isActive: false) {
+                            captureEngine.saveLastRecordingAs()
+                        }
+                        Text(lastURL.lastPathComponent)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+        }
+    }
+
     private func captureModeSection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Capture Mode (Remembered Across Launches)", palette: palette) {
-            HStack(spacing: 10) {
-                ForEach(CaptureMode.allCases) { mode in
-                    MonochromeButton(
-                        mode.displayTitle,
-                        isActive: settingsStore.settings.captureMode == mode
-                    ) {
-                        settingsStore.settings.captureMode = mode
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    ForEach(CaptureMode.allCases) { mode in
+                        MonochromeButton(
+                            mode.displayTitle,
+                            isActive: settingsStore.settings.captureMode == mode
+                        ) {
+                            settingsStore.settings.captureMode = mode
+                        }
+                    }
+                }
+
+                switch settingsStore.settings.captureMode {
+                case .fullScreen:
+                    if !captureEngine.displays.isEmpty {
+                        Picker("Display:", selection: $captureEngine.selectedDisplayID) {
+                            ForEach(captureEngine.displays) { display in
+                                Text(display.label).tag(Optional(display.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 360)
+                    }
+                case .appWindow:
+                    if !captureEngine.windows.isEmpty {
+                        Picker("App Window:", selection: $captureEngine.selectedWindowID) {
+                            ForEach(captureEngine.windows) { win in
+                                Text(win.displayLabel).tag(Optional(win.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 480)
+                    } else {
+                        Text("No capturable windows found yet. Click Refresh Sources after granting Screen Recording permission.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                case .customRegion:
+                    HStack(spacing: 12) {
+                        MonochromeButton("Select Custom Region…", isActive: false) {
+                            captureEngine.openRegionSelector(settingsStore: settingsStore)
+                        }
+                        let r = settingsStore.settings.customRegion
+                        Text(String(format: "Region: %.0f%% × %.0f%% (offset %.0f%%, %.0f%%)", r.width * 100, r.height * 100, r.x * 100, r.y * 100))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
                     }
                 }
             }
@@ -68,14 +187,32 @@ public struct MainRecorderView: View {
     }
 
     private func resolutionSection(palette: MonochromePalette) -> some View {
-        sectionBox(title: "YouTube Export Resolution (MP4 H.264 Fast-Start Default)", palette: palette) {
-            HStack(spacing: 10) {
-                ForEach(YouTubeResolution.allCases) { res in
-                    MonochromeButton(
-                        res.displayTitle,
-                        isActive: settingsStore.settings.youtubeResolution == res
-                    ) {
-                        settingsStore.settings.youtubeResolution = res
+        sectionBox(title: "YouTube Export Preset (MP4 Fast-Start Default)", palette: palette) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ForEach(YouTubeResolution.allCases) { res in
+                        MonochromeButton(
+                            res.displayTitle,
+                            isActive: settingsStore.settings.youtubeResolution == res
+                        ) {
+                            settingsStore.settings.youtubeResolution = res
+                        }
+                    }
+                }
+                HStack(spacing: 10) {
+                    ForEach(YouTubeVideoCodec.allCases) { codec in
+                        MonochromeButton(
+                            codec.displayTitle,
+                            isActive: settingsStore.settings.youtubeCodec == codec
+                        ) {
+                            settingsStore.settings.youtubeCodec = codec
+                        }
+                    }
+                    MonochromeButton("30 fps", isActive: settingsStore.settings.youtubeFrameRate == 30) {
+                        settingsStore.settings.youtubeFrameRate = 30
+                    }
+                    MonochromeButton("60 fps", isActive: settingsStore.settings.youtubeFrameRate == 60) {
+                        settingsStore.settings.youtubeFrameRate = 60
                     }
                 }
             }

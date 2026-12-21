@@ -5,6 +5,7 @@ import OrbPaneCore
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsStore = AppSettingsStore()
+    private let captureEngine = ScreenCaptureEngine()
     private var mainWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var aboutWindow: NSWindow?
@@ -45,6 +46,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let contentView = MainRecorderView(
             settingsStore: settingsStore,
+            captureEngine: captureEngine,
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onAppearanceChanged: { [weak self] mode in self?.applyAppearance(mode) }
         )
