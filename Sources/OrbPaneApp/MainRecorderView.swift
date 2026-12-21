@@ -504,13 +504,6 @@ public struct MainRecorderView: View {
 
                 HStack(spacing: 10) {
                     MonochromeButton(
-                        "PiP Webcam Bubble",
-                        isActive: settingsStore.settings.pipEnabled
-                    ) {
-                        settingsStore.settings.pipEnabled.toggle()
-                        Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
-                    }
-                    MonochromeButton(
                         "AI Captions (Configure in Settings)",
                         isActive: settingsStore.settings.captionsEnabled
                     ) {
