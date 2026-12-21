@@ -514,7 +514,7 @@ public struct MainRecorderView: View {
                             isActive: settingsStore.settings.canvasMode == mode
                         ) {
                             settingsStore.settings.canvasMode = mode
-                            if mode == .textMode {
+                            if mode == .textMode || mode == .mediaBackdrop {
                                 onOpenStudioCanvas()
                             }
                         }

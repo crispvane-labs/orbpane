@@ -366,6 +366,20 @@ public final class ScreenCaptureEngine: ObservableObject {
     }
 
     public func startRecording(settings: AppSettings) async {
+        await startRecordingInternal(settings: settings, overrideWindowID: nil, suppressCompositorPiP: false)
+    }
+
+    /// Records the OrbPane Studio Canvas window directly (capturing the playing video,
+    /// inserted image, or Text Mode note together with the live pinned PiP webcam bubble).
+    public func startRecordingStudioCanvas(windowID: CGWindowID, settings: AppSettings) async {
+        await startRecordingInternal(settings: settings, overrideWindowID: windowID, suppressCompositorPiP: true)
+    }
+
+    private func startRecordingInternal(
+        settings: AppSettings,
+        overrideWindowID: CGWindowID?,
+        suppressCompositorPiP: Bool
+    ) async {
         guard !isRecording else { return }
         errorMessage = nil
 
@@ -424,40 +438,49 @@ public final class ScreenCaptureEngine: ObservableObject {
                 return false
             }
 
-            switch settings.captureMode {
-            case .fullScreen:
-                guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
-                    throw RecordingWriterError.failedToStartWriting("No display selected.")
+            if let targetWinID = overrideWindowID {
+                let latestContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                guard let canvasWindow = latestContent.windows.first(where: { $0.windowID == targetWinID }) else {
+                    throw RecordingWriterError.failedToStartWriting("Could not locate the Studio Canvas window. Make sure it is visible on screen.")
                 }
-                filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
-                captureGlobalRect = appKitFrame(for: display)
+                filter = SCContentFilter(desktopIndependentWindow: canvasWindow)
+                captureGlobalRect = appKitFrame(forQuartzRect: canvasWindow.frame)
+            } else {
+                switch settings.captureMode {
+                case .fullScreen:
+                    guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
+                        throw RecordingWriterError.failedToStartWriting("No display selected.")
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
+                    captureGlobalRect = appKitFrame(for: display)
 
-            case .appWindow:
-                guard let window = rawWindows.first(where: { $0.windowID == selectedWindowID }) ?? rawWindows.first else {
-                    throw RecordingWriterError.failedToStartWriting("No application window selected. Click Refresh Sources.")
-                }
-                filter = SCContentFilter(desktopIndependentWindow: window)
-                captureGlobalRect = appKitFrame(forQuartzRect: window.frame)
+                case .appWindow:
+                    guard let window = rawWindows.first(where: { $0.windowID == selectedWindowID }) ?? rawWindows.first else {
+                        throw RecordingWriterError.failedToStartWriting("No application window selected. Click Refresh Sources.")
+                    }
+                    filter = SCContentFilter(desktopIndependentWindow: window)
+                    captureGlobalRect = appKitFrame(forQuartzRect: window.frame)
 
-            case .customRegion:
-                guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
-                    throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
+                case .customRegion:
+                    guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
+                        throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
+                    let displayFrame = appKitFrame(for: display)
+                    let sourceRect = CaptureRegionMath.sourceRect(
+                        from: settings.customRegion,
+                        displaySize: displayFrame.size
+                    )
+                    streamConfig.sourceRect = sourceRect
+                    // Convert display-local top-left sourceRect back to AppKit global bottom-left rect
+                    let appKitY = displayFrame.origin.y + (displayFrame.height - sourceRect.origin.y - sourceRect.height)
+                    captureGlobalRect = CGRect(
+                        x: displayFrame.origin.x + sourceRect.origin.x,
+                        y: appKitY,
+                        width: sourceRect.width,
+                        height: sourceRect.height
+                    )
                 }
-                filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
-                let displayFrame = appKitFrame(for: display)
-                let sourceRect = CaptureRegionMath.sourceRect(
-                    from: settings.customRegion,
-                    displaySize: displayFrame.size
-                )
-                streamConfig.sourceRect = sourceRect
-                // Convert display-local top-left sourceRect back to AppKit global bottom-left rect
-                let appKitY = displayFrame.origin.y + (displayFrame.height - sourceRect.origin.y - sourceRect.height)
-                captureGlobalRect = CGRect(
-                    x: displayFrame.origin.x + sourceRect.origin.x,
-                    y: appKitY,
-                    width: sourceRect.width,
-                    height: sourceRect.height
-                )
             }
 
             if settings.pipEnabled && !pipEngine.isRunning {
@@ -477,7 +500,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 virtualPointerScale: settings.virtualPointerScale,
                 virtualPointerColorHex: settings.virtualPointerColorHex,
                 captureGlobalRect: captureGlobalRect,
-                pipEnabled: settings.pipEnabled,
+                pipEnabled: suppressCompositorPiP ? false : settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
                 pipImageProvider: { engineRef.latestCompositorCIImage() }
             )

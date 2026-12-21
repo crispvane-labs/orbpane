@@ -6,8 +6,14 @@ import OrbPaneCore
 public final class StudioCanvasWindowController {
     private var window: NSWindow?
     public let noteController = NoteCanvasController()
+    public let mediaController = MediaBackdropController()
 
     public init() {}
+
+    public var windowID: CGWindowID? {
+        guard let num = window?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
 
     public func open(
         settingsStore: AppSettingsStore,
@@ -27,11 +33,13 @@ public final class StudioCanvasWindowController {
             settingsStore: settingsStore,
             captureEngine: captureEngine,
             noteController: noteController,
+            mediaController: mediaController,
+            getWindowID: { [weak self] in self?.windowID },
             onOpenSettings: onOpenSettings
         )
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -51,6 +59,8 @@ private struct StudioCanvasRootView: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var captureEngine: ScreenCaptureEngine
     @ObservedObject var noteController: NoteCanvasController
+    @ObservedObject var mediaController: MediaBackdropController
+    let getWindowID: () -> CGWindowID?
     let onOpenSettings: () -> Void
 
     @State private var dragStartNormX: Double?
@@ -62,7 +72,7 @@ private struct StudioCanvasRootView: View {
 
         VStack(spacing: 0) {
             // Top monochrome Studio Canvas toolbar
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 MonochromeButton(
                     "Text Mode",
                     isActive: settingsStore.settings.canvasMode == .textMode
@@ -71,25 +81,46 @@ private struct StudioCanvasRootView: View {
                     noteController.focusTopLeftCursor()
                 }
 
-                MonochromeButton("Insert Image…", isActive: false) {
-                    noteController.insertImageFromPanel()
+                MonochromeButton(
+                    "Media Backdrop",
+                    isActive: settingsStore.settings.canvasMode == .mediaBackdrop
+                ) {
+                    settingsStore.settings.canvasMode = .mediaBackdrop
                 }
 
-                MonochromeButton("Insert Video…", isActive: false) {
-                    noteController.insertVideoFromPanel()
+                if settingsStore.settings.canvasMode == .mediaBackdrop {
+                    MonochromeButton("Insert Image…", isActive: false) {
+                        mediaController.insertImageFromPanel()
+                    }
+                    MonochromeButton("Insert Video…", isActive: false) {
+                        mediaController.insertVideoFromPanel()
+                    }
+                    if mediaController.mediaKind != .none {
+                        MonochromeButton("Clear Media", isActive: false) {
+                            mediaController.clearMedia()
+                        }
+                    }
+                } else {
+                    MonochromeButton("Insert Image…", isActive: false) {
+                        noteController.insertImageFromPanel()
+                    }
+                    MonochromeButton("Insert Video…", isActive: false) {
+                        noteController.insertVideoFromPanel()
+                    }
+                    MonochromeButton("Clear Note", isActive: false) {
+                        noteController.clearNote()
+                    }
                 }
 
-                MonochromeButton("Clear Note", isActive: false) {
-                    noteController.clearNote()
-                }
-
-                MonochromeButton("Font & Color Settings", isActive: false, action: onOpenSettings)
+                MonochromeButton("Settings", isActive: false, action: onOpenSettings)
 
                 Spacer()
 
-                Text("Auto Font: \(Int(noteController.currentFontSize)) pt")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(palette.primaryText)
+                if settingsStore.settings.canvasMode == .textMode {
+                    Text("Auto Font: \(Int(noteController.currentFontSize)) pt")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                }
 
                 if captureEngine.isRecording {
                     MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
@@ -97,7 +128,16 @@ private struct StudioCanvasRootView: View {
                     }
                 } else {
                     MonochromeButton("Start Recording", isActive: false) {
-                        Task { await captureEngine.startRecording(settings: settingsStore.settings) }
+                        Task {
+                            if let winID = getWindowID() {
+                                await captureEngine.startRecordingStudioCanvas(
+                                    windowID: winID,
+                                    settings: settingsStore.settings
+                                )
+                            } else {
+                                await captureEngine.startRecording(settings: settingsStore.settings)
+                            }
+                        }
                     }
                 }
             }
@@ -105,20 +145,65 @@ private struct StudioCanvasRootView: View {
             .background(palette.windowBackground)
             .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
 
-            // Main Canvas Viewport: Scrollable Text Note behind Pinned PiP Webcam Bubble
+            // Main Canvas Viewport: Text Mode OR Media Backdrop behind Pinned PiP Webcam Bubble
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
-                    TextModeNoteEditorRepresentable(
-                        settingsStore: settingsStore,
-                        noteController: noteController,
-                        colorScheme: colorScheme
-                    )
-                    .frame(width: geo.size.width, height: geo.size.height)
+                    if settingsStore.settings.canvasMode == .mediaBackdrop {
+                        mediaBackdropLayer(size: geo.size, palette: palette)
+                    } else {
+                        TextModeNoteEditorRepresentable(
+                            settingsStore: settingsStore,
+                            noteController: noteController,
+                            colorScheme: colorScheme
+                        )
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    }
 
                     if settingsStore.settings.pipEnabled {
                         pinnedPiPBubble(in: geo.size, palette: palette)
                     }
                 }
+            }
+
+            // Bottom video transport controls when a video is loaded in Media Backdrop mode
+            if settingsStore.settings.canvasMode == .mediaBackdrop && mediaController.mediaKind.isVideo {
+                HStack(spacing: 10) {
+                    MonochromeButton(
+                        mediaController.isPlaying ? "Pause Video" : "Play Video",
+                        isActive: mediaController.isPlaying
+                    ) {
+                        mediaController.togglePlayPause()
+                    }
+
+                    MonochromeButton("Restart", isActive: false) {
+                        mediaController.restartVideo()
+                    }
+
+                    MonochromeButton("Loop", isActive: mediaController.isLooping) {
+                        mediaController.isLooping.toggle()
+                    }
+
+                    MonochromeButton("Mute Video", isActive: mediaController.isMuted) {
+                        mediaController.isMuted.toggle()
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { mediaController.currentSeconds },
+                            set: { mediaController.seek(to: $0) }
+                        ),
+                        in: 0...max(mediaController.durationSeconds, 1)
+                    )
+
+                    Text("\(CanvasMediaValidator.formatTime(mediaController.currentSeconds)) / \(CanvasMediaValidator.formatTime(mediaController.durationSeconds))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(palette.windowBackground)
+                .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .top)
             }
         }
         .background(palette.windowBackground)
@@ -129,6 +214,49 @@ private struct StudioCanvasRootView: View {
                 await captureEngine.pipEngine.start()
             }
         }
+    }
+
+    @ViewBuilder
+    private func mediaBackdropLayer(size: CGSize, palette: MonochromePalette) -> some View {
+        ZStack {
+            palette.windowBackground
+
+            switch mediaController.mediaKind {
+            case .image:
+                if let img = mediaController.loadedImage {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size.width, height: size.height)
+                }
+
+            case .video:
+                if let player = mediaController.player {
+                    CanvasAVPlayerRepresentable(player: player)
+                        .frame(width: size.width, height: size.height)
+                }
+
+            case .none:
+                VStack(spacing: 14) {
+                    Text("Canvas Media Backdrop")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    Text(mediaController.statusMessage)
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.secondaryText)
+                    HStack(spacing: 12) {
+                        MonochromeButton("Insert Image…", isActive: false) {
+                            mediaController.insertImageFromPanel()
+                        }
+                        MonochromeButton("Insert Video…", isActive: false) {
+                            mediaController.insertVideoFromPanel()
+                        }
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     private func pinnedPiPBubble(in canvasSize: CGSize, palette: MonochromePalette) -> some View {
@@ -189,7 +317,6 @@ private struct StudioCanvasRootView: View {
                     }
             )
 
-            // Bottom-right resize handle
             Circle()
                 .fill(palette.buttonBackground)
                 .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
