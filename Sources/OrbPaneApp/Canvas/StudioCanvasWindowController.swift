@@ -1258,12 +1258,17 @@ private struct CanvasVectorLineView: View {
 
     var body: some View {
         GeometryReader { geo in
-            Path { p in
-                let midY = geo.size.height / 2.0
-                p.move(to: CGPoint(x: 16, y: midY))
-                p.addLine(to: CGPoint(x: max(20, geo.size.width - 16), y: midY))
+            ZStack {
+                Color.clear
+                Path { p in
+                    let midY = geo.size.height / 2.0
+                    p.move(to: CGPoint(x: 16, y: midY))
+                    p.addLine(to: CGPoint(x: max(20, geo.size.width - 16), y: midY))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
             }
-            .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
         }
     }
 }

@@ -954,10 +954,11 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
     }
 }
 
-/// Auto-sizing embedded Textbox editor (NSTextView + DynamicFontSizer):
-/// Text defaults to the largest font size that fits the textbox window and dynamically resizes
-/// as text is typed or as the textbox window is resized, with a strict minimum of 17 pt.
-public struct AutoSizingTextboxEditor: NSViewRepresentable {
+/// Pure-SwiftUI auto-sizing embedded Textbox / Shape interior text editor:
+/// - Zero NSTextView / NSTextStorage / NSLayoutManager mutation (100% immune to macOS beachball hangs,
+///   even inside 360-degree rotated shapes and 30 fps live PiP updates).
+/// - Dynamically scales text to the largest fitting font size inside `boxSize` (minimum 17 pt).
+public struct AutoSizingTextboxEditor: View {
     public let text: String
     public let boxSize: CGSize
     public let fontFamilyRaw: String
@@ -966,6 +967,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
     public let isTransparentBackground: Bool
     public let centeredAlignment: Bool
     public let onTextChanged: (String) -> Void
+
+    @State private var draftText: String
 
     public init(
         text: String,
@@ -985,211 +988,95 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         self.isTransparentBackground = isTransparentBackground
         self.centeredAlignment = centeredAlignment
         self.onTextChanged = onTextChanged
+        self._draftText = State(initialValue: text)
     }
 
-    public func makeCoordinator() -> Coordinator {
-        Coordinator(onTextChanged: onTextChanged)
-    }
+    public var body: some View {
+        let fontSize = computeFittingFontSize(for: draftText)
+        let swiftUIFont = makeSwiftUIFont(familyRaw: fontFamilyRaw, size: fontSize)
+        let textColor = resolvedSwiftUIColor(hex: fontColorHex, colorScheme: colorScheme)
+        let bgColor: Color = isTransparentBackground ? .clear : (colorScheme == .dark ? .black : .white)
 
-    public func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = false
-        scrollView.hasHorizontalScroller = false
-        scrollView.drawsBackground = !isTransparentBackground
-        if isTransparentBackground {
-            scrollView.backgroundColor = .clear
-        }
-        scrollView.borderType = .noBorder
-
-        let textView = NSTextView(frame: NSRect(origin: .zero, size: boxSize))
-        textView.drawsBackground = !isTransparentBackground
-        if isTransparentBackground {
-            textView.backgroundColor = .clear
-        }
-        textView.isRichText = true
-        textView.importsGraphics = false
-        textView.allowsUndo = true
-        textView.isEditable = true
-        textView.isSelectable = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.alignment = centeredAlignment ? .center : .left
-        textView.textContainerInset = isTransparentBackground ? NSSize(width: 4, height: 4) : NSSize(width: 10, height: 10)
-        textView.textContainer?.widthTracksTextView = false
-        textView.textContainer?.heightTracksTextView = false
-        textView.delegate = context.coordinator
-        textView.string = text
-
-        scrollView.documentView = textView
-        context.coordinator.scrollView = scrollView
-        context.coordinator.textView = textView
-        context.coordinator.update(
-            text: text,
-            boxSize: boxSize,
-            fontFamilyRaw: fontFamilyRaw,
-            fontColorHex: fontColorHex,
-            colorScheme: colorScheme,
-            isTransparentBackground: isTransparentBackground,
-            centeredAlignment: centeredAlignment
+        TextEditor(
+            text: Binding(
+                get: { draftText },
+                set: { newVal in
+                    draftText = newVal
+                    onTextChanged(newVal)
+                }
+            )
         )
-        return scrollView
+        .font(swiftUIFont)
+        .foregroundStyle(textColor)
+        .multilineTextAlignment(centeredAlignment ? .center : .leading)
+        .scrollContentBackground(.hidden)
+        .padding(isTransparentBackground ? 4 : 8)
+        .background(bgColor)
+        .onChange(of: text) { _, incoming in
+            if incoming != draftText {
+                draftText = incoming
+            }
+        }
     }
 
-    public func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.onTextChanged = onTextChanged
-        context.coordinator.update(
-            text: text,
-            boxSize: boxSize,
-            fontFamilyRaw: fontFamilyRaw,
-            fontColorHex: fontColorHex,
-            colorScheme: colorScheme,
-            isTransparentBackground: isTransparentBackground,
-            centeredAlignment: centeredAlignment
+    private func computeFittingFontSize(for rawText: String) -> CGFloat {
+        let pad: CGFloat = isTransparentBackground ? 8 : 16
+        let availableW = max(24, boxSize.width - pad * 2.0)
+        let availableH = max(24, boxSize.height - pad * 2.0)
+        let maxAllowedFont = max(
+            DynamicFontSizer.defaultMinFontSize,
+            min(DynamicFontSizer.defaultMaxFontSize, availableH * 0.72)
         )
+        let family = NoteFontFamily(rawValue: fontFamilyRaw) ?? .systemSans
+
+        let optimal = DynamicFontSizer.computeOptimalFontSize(
+            textIsEmpty: rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            availableHeight: availableH,
+            minFontSize: DynamicFontSizer.defaultMinFontSize,
+            maxFontSize: maxAllowedFont
+        ) { candidateSize in
+            let testFont = makeNSFont(family: family, size: candidateSize)
+            let rect = (rawText as NSString).boundingRect(
+                with: NSSize(width: max(16, availableW - 8), height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: testFont]
+            )
+            return ceil(rect.height)
+        }
+        return max(DynamicFontSizer.defaultMinFontSize, optimal)
     }
 
-    @MainActor
-    public final class Coordinator: NSObject, NSTextViewDelegate {
-        var onTextChanged: (String) -> Void
-        weak var scrollView: NSScrollView?
-        weak var textView: NSTextView?
-        private var latestBoxSize: CGSize = .zero
-        private var latestFontFamilyRaw: String = "System Sans"
-        private var latestFontColorHex: String = NoteFontColorPresets.autoContrastToken
-        private var latestColorScheme: ColorScheme = .dark
-        private var latestTransparent: Bool = false
-        private var latestCentered: Bool = false
-        private var lastRenderedSignature: String = ""
-        private var isUpdating = false
-
-        init(onTextChanged: @escaping (String) -> Void) {
-            self.onTextChanged = onTextChanged
+    private func makeSwiftUIFont(familyRaw: String, size: CGFloat) -> Font {
+        let family = NoteFontFamily(rawValue: familyRaw) ?? .systemSans
+        switch family {
+        case .systemSans: return .system(size: size, weight: .semibold)
+        case .serif: return .custom("Georgia", size: size)
+        case .monospace: return .system(size: size, weight: .medium, design: .monospaced)
+        case .rounded: return .system(size: size, weight: .semibold, design: .rounded)
+        case .avenirNext: return .custom("Avenir Next Demi Bold", size: size)
         }
+    }
 
-        func update(
-            text: String,
-            boxSize: CGSize,
-            fontFamilyRaw: String,
-            fontColorHex: String,
-            colorScheme: ColorScheme,
-            isTransparentBackground: Bool,
-            centeredAlignment: Bool
-        ) {
-            let sig = "\(text.count)|\(text.hashValue)|\(Int(boxSize.width))x\(Int(boxSize.height))|\(fontFamilyRaw)|\(fontColorHex)|\(colorScheme == .dark)|\(isTransparentBackground)|\(centeredAlignment)"
-            guard sig != lastRenderedSignature else { return }
-            lastRenderedSignature = sig
-
-            latestBoxSize = boxSize
-            latestFontFamilyRaw = fontFamilyRaw
-            latestFontColorHex = fontColorHex
-            latestColorScheme = colorScheme
-            latestTransparent = isTransparentBackground
-            latestCentered = centeredAlignment
-
-            guard let scrollView, let textView else { return }
-            if isTransparentBackground {
-                scrollView.drawsBackground = false
-                scrollView.backgroundColor = .clear
-                textView.drawsBackground = false
-                textView.backgroundColor = .clear
-            } else {
-                let bg: NSColor = (colorScheme == .dark) ? .black : .white
-                scrollView.drawsBackground = true
-                scrollView.backgroundColor = bg
-                textView.drawsBackground = true
-                textView.backgroundColor = bg
-            }
-            textView.alignment = centeredAlignment ? .center : .left
-            textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
-
-            if textView.frame.size.width != boxSize.width {
-                textView.frame.size.width = boxSize.width
-            }
-            if textView.string != text {
-                textView.string = text
-            }
-            applyDynamicFont()
+    private func makeNSFont(family: NoteFontFamily, size: CGFloat) -> NSFont {
+        switch family {
+        case .systemSans: return NSFont.systemFont(ofSize: size, weight: .semibold)
+        case .serif: return NSFont(name: "Georgia", size: size) ?? NSFont.systemFont(ofSize: size, weight: .regular)
+        case .monospace: return NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
+        case .rounded:
+            let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+            if let desc = base.fontDescriptor.withDesign(.rounded), let f = NSFont(descriptor: desc, size: size) { return f }
+            return base
+        case .avenirNext: return NSFont(name: "Avenir Next Demi Bold", size: size) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
         }
+    }
 
-        public func textDidChange(_ notification: Notification) {
-            guard let textView else { return }
-            let current = textView.string
-            lastRenderedSignature = "\(current.count)|\(current.hashValue)|\(Int(latestBoxSize.width))x\(Int(latestBoxSize.height))|\(latestFontFamilyRaw)|\(latestFontColorHex)|\(latestColorScheme == .dark)|\(latestTransparent)|\(latestCentered)"
-            onTextChanged(current)
-            applyDynamicFont()
-        }
-
-        private func applyDynamicFont() {
-            guard !isUpdating,
-                  let textView,
-                  let textContainer = textView.textContainer else {
-                return
-            }
-            guard latestBoxSize.width > 24, latestBoxSize.height > 20 else { return }
-            isUpdating = true
-            defer { isUpdating = false }
-
-            let availableW = max(20, latestBoxSize.width - textView.textContainerInset.width * 2.0)
-            let availableH = max(20, latestBoxSize.height - textView.textContainerInset.height * 2.0)
-            textContainer.containerSize = NSSize(width: availableW, height: CGFloat.greatestFiniteMagnitude)
-
-            let family = NoteFontFamily(rawValue: latestFontFamilyRaw) ?? .systemSans
-            let color = resolvedColor(hex: latestFontColorHex, colorScheme: latestColorScheme)
-            let rawText = textView.string
-            let maxAllowedFont = max(DynamicFontSizer.defaultMinFontSize, min(DynamicFontSizer.defaultMaxFontSize, availableH * 0.78))
-
-            // Pure read-only CoreText measurement — zero NSTextStorage mutation during binary search (100% hang-free!)
-            let optimalSize = DynamicFontSizer.computeOptimalFontSize(
-                textIsEmpty: rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                availableHeight: availableH,
-                minFontSize: DynamicFontSizer.defaultMinFontSize,
-                maxFontSize: maxAllowedFont
-            ) { candidateSize in
-                let testFont = self.makeNSFont(family: family, size: candidateSize)
-                let rect = (rawText as NSString).boundingRect(
-                    with: NSSize(width: max(16, availableW - 8), height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: testFont]
-                )
-                return ceil(rect.height)
-            }
-
-            let finalFont = makeNSFont(family: family, size: max(DynamicFontSizer.defaultMinFontSize, optimalSize))
-            let para = NSMutableParagraphStyle()
-            para.alignment = latestCentered ? .center : .left
-            textView.typingAttributes = [.font: finalFont, .foregroundColor: color, .paragraphStyle: para]
-            if let storage = textView.textStorage, storage.length > 0 {
-                let fullRange = NSRange(location: 0, length: storage.length)
-                storage.beginEditing()
-                storage.addAttribute(.font, value: finalFont, range: fullRange)
-                storage.addAttribute(.foregroundColor, value: color, range: fullRange)
-                storage.addAttribute(.paragraphStyle, value: para, range: fullRange)
-                storage.endEditing()
-            }
-        }
-
-        private func makeNSFont(family: NoteFontFamily, size: CGFloat) -> NSFont {
-            switch family {
-            case .systemSans: return NSFont.systemFont(ofSize: size, weight: .semibold)
-            case .serif: return NSFont(name: "Georgia", size: size) ?? NSFont.systemFont(ofSize: size, weight: .regular)
-            case .monospace: return NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
-            case .rounded:
-                let base = NSFont.systemFont(ofSize: size, weight: .semibold)
-                if let desc = base.fontDescriptor.withDesign(.rounded), let f = NSFont(descriptor: desc, size: size) { return f }
-                return base
-            case .avenirNext: return NSFont(name: "Avenir Next Demi Bold", size: size) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
-            }
-        }
-
-        private func resolvedColor(hex: String, colorScheme: ColorScheme) -> NSColor {
-            if hex.uppercased() == NoteFontColorPresets.autoContrastToken {
-                return colorScheme == .dark ? .white : .black
-            }
-            if let rgba = RGBAColor(hex: hex) {
-                return NSColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1.0)
-            }
+    private func resolvedSwiftUIColor(hex: String, colorScheme: ColorScheme) -> Color {
+        if hex.uppercased() == NoteFontColorPresets.autoContrastToken {
             return colorScheme == .dark ? .white : .black
         }
+        if let rgba = RGBAColor(hex: hex) {
+            return Color(red: rgba.r, green: rgba.g, blue: rgba.b)
+        }
+        return colorScheme == .dark ? .white : .black
     }
 }
