@@ -34,17 +34,26 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var isMousePressed: Bool = false
     private var keystrokeHUDTokens: [String] = []
     private var keystrokeHUDOpacity: Double = 0.0
+    private var pipEnabled: Bool
+    private var pipNormalizedRect: NormalizedPiPRect
+    private let pipImageProvider: @Sendable () -> CIImage?
 
     init(
         virtualPointerEnabled: Bool,
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
-        captureGlobalRect: CGRect
+        captureGlobalRect: CGRect,
+        pipEnabled: Bool,
+        pipNormalizedRect: NormalizedPiPRect,
+        pipImageProvider: @escaping @Sendable () -> CIImage?
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
         self.captureGlobalRect = captureGlobalRect
+        self.pipEnabled = pipEnabled
+        self.pipNormalizedRect = pipNormalizedRect
+        self.pipImageProvider = pipImageProvider
     }
 
     func updatePointer(location: CGPoint, isPressed: Bool) {
@@ -69,6 +78,13 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    func updatePiP(enabled: Bool, normalizedRect: NormalizedPiPRect) {
+        lock.lock()
+        pipEnabled = enabled
+        pipNormalizedRect = normalizedRect
+        lock.unlock()
+    }
+
     func snapshot() -> CompositorFrameState {
         lock.lock()
         let enabled = virtualPointerEnabled
@@ -79,12 +95,15 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let pressed = isMousePressed
         let hudTokens = keystrokeHUDTokens
         let hudOpacity = keystrokeHUDOpacity
+        let isPiPEnabled = pipEnabled
+        let pipRect = pipNormalizedRect
         lock.unlock()
 
         let normalized = PointerCoordinateMapper.normalizedTopLeftPoint(
             mouseGlobalLocation: mouseLoc,
             captureGlobalRect: captureRect
         )
+        let pipBox: UncheckedCIImageBox? = isPiPEnabled ? pipImageProvider().map(UncheckedCIImageBox.init) : nil
         return CompositorFrameState(
             virtualPointerEnabled: enabled,
             virtualPointerScale: scale,
@@ -92,7 +111,10 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             normalizedPointerTopLeft: normalized,
             isMousePressed: pressed,
             keystrokeHUDTokens: hudTokens,
-            keystrokeHUDOpacity: hudOpacity
+            keystrokeHUDOpacity: hudOpacity,
+            pipEnabled: isPiPEnabled,
+            pipNormalizedRect: pipRect,
+            pipImageBox: pipBox
         )
     }
 }
@@ -144,7 +166,10 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var lastRecordedURL: URL?
     @Published public private(set) var outputFolderURL: URL?
     @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
+    @Published public private(set) var isPiPBubbleVisible: Bool = false
 
+    public let pipEngine = WebcamPiPEngine()
+    private let pipWindowController = PiPBubbleWindowController()
     private let bookmarkStore = OutputFolderBookmarkStore()
     private let regionOverlay = RegionSelectionOverlayController()
     private let keystrokeMonitor = DualChannelKeystrokeMonitor()
@@ -200,6 +225,46 @@ public final class ScreenCaptureEngine: ObservableObject {
         keystrokeHUDState.record(tokens: tokens, at: Date().timeIntervalSinceReferenceDate, duration: fadeSeconds)
         tickKeystrokeHUD()
         startPreviewHUDTimerIfNeeded()
+    }
+
+    public func syncPiPConfig(from settings: AppSettings) {
+        pipEngine.syncConfig(from: settings)
+        let norm = NormalizedPiPRect(
+            x: settings.pipNormalizedX,
+            y: settings.pipNormalizedY,
+            width: settings.pipNormalizedWidth,
+            height: settings.pipNormalizedHeight
+        )
+        activeStateBox?.updatePiP(enabled: settings.pipEnabled, normalizedRect: norm)
+    }
+
+    public func showPiPBubble(settingsStore: AppSettingsStore) async {
+        pipEngine.syncConfig(from: settingsStore.settings)
+        await pipEngine.start()
+        pipWindowController.show(pipEngine: pipEngine, settingsStore: settingsStore) { [weak self] updatedNorm in
+            settingsStore.settings.pipNormalizedX = updatedNorm.x
+            settingsStore.settings.pipNormalizedY = updatedNorm.y
+            settingsStore.settings.pipNormalizedWidth = updatedNorm.width
+            settingsStore.settings.pipNormalizedHeight = updatedNorm.height
+            self?.activeStateBox?.updatePiP(enabled: settingsStore.settings.pipEnabled, normalizedRect: updatedNorm)
+        }
+        isPiPBubbleVisible = pipWindowController.isVisible
+    }
+
+    public func hidePiPBubble() {
+        pipWindowController.hide()
+        pipEngine.stop()
+        isPiPBubbleVisible = false
+    }
+
+    public func resetPiPBubblePosition(settingsStore: AppSettingsStore) {
+        let defaultNorm = NormalizedPiPRect(x: 0.78, y: 0.72, width: 0.18, height: 0.24)
+        settingsStore.settings.pipNormalizedX = defaultNorm.x
+        settingsStore.settings.pipNormalizedY = defaultNorm.y
+        settingsStore.settings.pipNormalizedWidth = defaultNorm.width
+        settingsStore.settings.pipNormalizedHeight = defaultNorm.height
+        pipWindowController.resetFrame(to: defaultNorm)
+        activeStateBox?.updatePiP(enabled: settingsStore.settings.pipEnabled, normalizedRect: defaultNorm)
     }
 
     public var formattedElapsedTime: String {
@@ -348,12 +413,19 @@ public final class ScreenCaptureEngine: ObservableObject {
 
             let captureGlobalRect: CGRect
 
+            let excludedOverlayWindows: [SCWindow] = rawWindows.filter { win in
+                if let pipID = pipWindowController.windowID, win.windowID == pipID {
+                    return true
+                }
+                return false
+            }
+
             switch settings.captureMode {
             case .fullScreen:
                 guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                     throw RecordingWriterError.failedToStartWriting("No display selected.")
                 }
-                filter = SCContentFilter(display: display, excludingWindows: [])
+                filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
                 captureGlobalRect = appKitFrame(for: display)
 
             case .appWindow:
@@ -367,7 +439,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                     throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
                 }
-                filter = SCContentFilter(display: display, excludingWindows: [])
+                filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
                 let displayFrame = appKitFrame(for: display)
                 let sourceRect = CaptureRegionMath.sourceRect(
                     from: settings.customRegion,
@@ -384,11 +456,26 @@ public final class ScreenCaptureEngine: ObservableObject {
                 )
             }
 
+            if settings.pipEnabled && !pipEngine.isRunning {
+                pipEngine.syncConfig(from: settings)
+                await pipEngine.start()
+            }
+
+            let initialPiPNorm = NormalizedPiPRect(
+                x: settings.pipNormalizedX,
+                y: settings.pipNormalizedY,
+                width: settings.pipNormalizedWidth,
+                height: settings.pipNormalizedHeight
+            )
+            let engineRef = pipEngine
             let stateBox = LiveCompositorStateBox(
                 virtualPointerEnabled: settings.virtualPointerEnabled,
                 virtualPointerScale: settings.virtualPointerScale,
                 virtualPointerColorHex: settings.virtualPointerColorHex,
-                captureGlobalRect: captureGlobalRect
+                captureGlobalRect: captureGlobalRect,
+                pipEnabled: settings.pipEnabled,
+                pipNormalizedRect: initialPiPNorm,
+                pipImageProvider: { engineRef.latestCompositorCIImage() }
             )
             stateBox.updatePointer(
                 location: NSEvent.mouseLocation,

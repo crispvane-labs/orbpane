@@ -33,6 +33,7 @@ public struct MainRecorderView: View {
                 resolutionSection(palette: palette)
                 virtualPointerSection(palette: palette)
                 keystrokeHUDSection(palette: palette)
+                pipBubbleSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
                 canvasModeSection(palette: palette)
                 appearanceQuickSection(palette: palette)
@@ -349,6 +350,84 @@ public struct MainRecorderView: View {
         }
     }
 
+    private func pipBubbleSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Picture-in-Picture (PiP) Webcam Bubble (Resizable & Repositionable Anywhere)", palette: palette) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    MonochromeButton(
+                        settingsStore.settings.pipEnabled ? "PiP Bubble On" : "PiP Bubble Off",
+                        isActive: settingsStore.settings.pipEnabled
+                    ) {
+                        settingsStore.settings.pipEnabled.toggle()
+                        captureEngine.syncPiPConfig(from: settingsStore.settings)
+                    }
+
+                    if captureEngine.isPiPBubbleVisible {
+                        MonochromeButton("Hide Live Bubble", isActive: true) {
+                            captureEngine.hidePiPBubble()
+                        }
+                    } else {
+                        MonochromeButton("Show Live Bubble", isActive: false) {
+                            Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
+                        }
+                    }
+
+                    MonochromeButton("Reset Bubble Position", isActive: false) {
+                        captureEngine.resetPiPBubblePosition(settingsStore: settingsStore)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    ForEach(PiPShape.allCases) { shape in
+                        MonochromeButton(
+                            shape.displayTitle,
+                            isActive: settingsStore.settings.pipShape == shape
+                        ) {
+                            settingsStore.settings.pipShape = shape
+                            captureEngine.syncPiPConfig(from: settingsStore.settings)
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    ForEach(PiPBackgroundMode.allCases) { bgMode in
+                        MonochromeButton(
+                            bgMode.displayTitle,
+                            isActive: settingsStore.settings.pipBackgroundMode == bgMode
+                        ) {
+                            settingsStore.settings.pipBackgroundMode = bgMode
+                            captureEngine.syncPiPConfig(from: settingsStore.settings)
+                        }
+                    }
+                }
+
+                if settingsStore.settings.pipBackgroundMode == .solidColor {
+                    HStack(spacing: 8) {
+                        ForEach(PiPSolidColorPresets.all) { preset in
+                            MonochromeButton(
+                                preset.name,
+                                isActive: settingsStore.settings.pipSolidColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            ) {
+                                settingsStore.settings.pipSolidColorHex = preset.hex
+                                captureEngine.syncPiPConfig(from: settingsStore.settings)
+                            }
+                        }
+                    }
+                }
+
+                if let camErr = captureEngine.pipEngine.cameraErrorMessage {
+                    Text("Camera Notice: \(camErr)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                } else {
+                    Text("Drag the floating bubble anywhere on screen and drag its corners to resize. Transparent mode uses on-device Apple Vision person segmentation (face & body only).")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                }
+            }
+        }
+    }
+
     private func audioAndOverlaySection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Audio & Overlays", palette: palette) {
             VStack(alignment: .leading, spacing: 10) {
@@ -390,6 +469,7 @@ public struct MainRecorderView: View {
                         isActive: settingsStore.settings.pipEnabled
                     ) {
                         settingsStore.settings.pipEnabled.toggle()
+                        captureEngine.syncPiPConfig(from: settingsStore.settings)
                     }
                     MonochromeButton(
                         "AI Captions (BYOK)",

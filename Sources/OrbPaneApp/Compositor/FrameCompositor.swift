@@ -4,6 +4,11 @@ import CoreImage
 import CoreVideo
 import OrbPaneCore
 
+public struct UncheckedCIImageBox: @unchecked Sendable {
+    public let image: CIImage
+    public init(_ image: CIImage) { self.image = image }
+}
+
 public struct CompositorFrameState: Sendable {
     public let virtualPointerEnabled: Bool
     public let virtualPointerScale: Double
@@ -12,6 +17,9 @@ public struct CompositorFrameState: Sendable {
     public let isMousePressed: Bool
     public let keystrokeHUDTokens: [String]
     public let keystrokeHUDOpacity: Double
+    public let pipEnabled: Bool
+    public let pipNormalizedRect: NormalizedPiPRect
+    public let pipImageBox: UncheckedCIImageBox?
 
     public init(
         virtualPointerEnabled: Bool,
@@ -20,7 +28,10 @@ public struct CompositorFrameState: Sendable {
         normalizedPointerTopLeft: CGPoint?,
         isMousePressed: Bool,
         keystrokeHUDTokens: [String] = [],
-        keystrokeHUDOpacity: Double = 0.0
+        keystrokeHUDOpacity: Double = 0.0,
+        pipEnabled: Bool = false,
+        pipNormalizedRect: NormalizedPiPRect = NormalizedPiPRect(x: 0.78, y: 0.72, width: 0.18, height: 0.24),
+        pipImageBox: UncheckedCIImageBox? = nil
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = virtualPointerScale
@@ -29,6 +40,9 @@ public struct CompositorFrameState: Sendable {
         self.isMousePressed = isMousePressed
         self.keystrokeHUDTokens = keystrokeHUDTokens
         self.keystrokeHUDOpacity = keystrokeHUDOpacity
+        self.pipEnabled = pipEnabled
+        self.pipNormalizedRect = pipNormalizedRect
+        self.pipImageBox = pipImageBox
     }
 }
 
@@ -81,6 +95,19 @@ public final class FrameCompositor: @unchecked Sendable {
             .transformed(by: CGAffineTransform(translationX: fitRect.origin.x, y: fitRect.origin.y))
 
         composed = scaledSource.composited(over: composed)
+
+        if state.pipEnabled, let pipCI = state.pipImageBox?.image {
+            let pipRect = PiPGeometryMath.coreImageRect(normalized: state.pipNormalizedRect, videoSize: targetSize)
+            let pipSide = min(pipRect.width, pipRect.height)
+            let pipExtent = pipCI.extent
+            let pScaleX = pipSide / max(pipExtent.width, 1)
+            let pScaleY = pipSide / max(pipExtent.height, 1)
+            let positionedPiP = pipCI
+                .transformed(by: CGAffineTransform(translationX: -pipExtent.origin.x, y: -pipExtent.origin.y))
+                .transformed(by: CGAffineTransform(scaleX: pScaleX, y: pScaleY))
+                .transformed(by: CGAffineTransform(translationX: pipRect.origin.x, y: pipRect.origin.y))
+            composed = positionedPiP.composited(over: composed).cropped(to: targetBounds)
+        }
 
         if state.virtualPointerEnabled,
            let normPoint = state.normalizedPointerTopLeft {
