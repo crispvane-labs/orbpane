@@ -76,6 +76,8 @@ private struct NotePagingPanelView: View {
 @MainActor
 public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    private weak var activeCaptureEngine: ScreenCaptureEngine?
+    private weak var activeSettingsStore: AppSettingsStore?
     public let noteController = NoteCanvasController()
     public let mediaController = MediaBackdropController()
     private let pagingPanelController = NotePagingOverlayPanelController()
@@ -91,6 +93,12 @@ public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         pagingPanelController.hide()
+        if let engine = activeCaptureEngine {
+            engine.isStudioCanvasOpen = false
+            if let store = activeSettingsStore {
+                Task { await engine.syncPiPVisibility(settingsStore: store) }
+            }
+        }
     }
 
     public func syncPagingOverlay(
@@ -119,6 +127,11 @@ public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
         captureEngine: ScreenCaptureEngine,
         onOpenSettings: @escaping () -> Void
     ) {
+        self.activeCaptureEngine = captureEngine
+        self.activeSettingsStore = settingsStore
+        captureEngine.isStudioCanvasOpen = true
+        captureEngine.hideFloatingPiPWindowOnly()
+
         if settingsStore.settings.canvasMode == .screenCapture {
             settingsStore.settings.canvasMode = .textMode
         }
@@ -183,89 +196,101 @@ private struct StudioCanvasRootView: View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
 
         VStack(spacing: 0) {
-            // Top monochrome Studio Canvas toolbar
-            HStack(spacing: 8) {
-                MonochromeButton(
-                    "Text Mode",
-                    isActive: revealedToolbarMode == .textMode
-                ) {
-                    revealedToolbarMode = .textMode
-                    settingsStore.settings.canvasMode = .textMode
-                    noteController.focusTopLeftCursor()
-                }
-
-                MonochromeButton(
-                    "Media Backdrop",
-                    isActive: revealedToolbarMode == .mediaBackdrop
-                ) {
-                    if revealedToolbarMode == .mediaBackdrop && settingsStore.settings.canvasMode == .mediaBackdrop {
-                        mediaController.insertAnyBackdropMediaFromPanel()
-                    } else {
-                        revealedToolbarMode = .mediaBackdrop
-                        settingsStore.settings.canvasMode = .mediaBackdrop
-                        showYouTubePicker = false
-                        onSyncPagingOverlay(false, 0, 0)
+            // Top monochrome Studio Canvas toolbar — two clean separate rows:
+            // Row 1 = Text Mode & nested Text Mode actions (+ Start/Stop Recording on right)
+            // Row 2 = Media Backdrop & nested Media Backdrop actions
+            VStack(alignment: .leading, spacing: 8) {
+                // Row 1: Text Mode
+                HStack(spacing: 8) {
+                    MonochromeButton(
+                        "Text Mode",
+                        isActive: revealedToolbarMode == .textMode
+                    ) {
+                        revealedToolbarMode = .textMode
+                        settingsStore.settings.canvasMode = .textMode
+                        noteController.focusTopLeftCursor()
                     }
-                }
 
-                if revealedToolbarMode == .mediaBackdrop {
-                    MonochromeButton("Insert Image…", isActive: false) {
-                        if mediaController.mediaKind == .none {
-                            mediaController.insertImageFromPanel()
-                        } else {
+                    if revealedToolbarMode == .textMode {
+                        MonochromeButton("Insert Image…", isActive: false) {
                             noteController.insertImageFromPanel()
                         }
-                    }
-                    MonochromeButton("Insert Video…", isActive: false) {
-                        if mediaController.mediaKind == .none {
-                            mediaController.insertVideoFromPanel()
-                        } else {
+                        MonochromeButton("Insert Video…", isActive: false) {
                             noteController.insertVideoFromPanel()
                         }
-                    }
-                    if mediaController.mediaKind != .none {
-                        MonochromeButton("Clear Media", isActive: false) {
-                            mediaController.clearMedia(resetCount: true)
+                        MonochromeButton("Insert YouTube…", isActive: showYouTubePicker) {
+                            settingsStore.settings.canvasMode = .textMode
+                            youtubeError = nil
+                            showYouTubePicker.toggle()
                         }
-                    }
-                } else if revealedToolbarMode == .textMode {
-                    MonochromeButton("Insert Image…", isActive: false) {
-                        noteController.insertImageFromPanel()
-                    }
-                    MonochromeButton("Insert Video…", isActive: false) {
-                        noteController.insertVideoFromPanel()
-                    }
-                    MonochromeButton("Insert YouTube…", isActive: showYouTubePicker) {
-                        settingsStore.settings.canvasMode = .textMode
-                        youtubeError = nil
-                        showYouTubePicker.toggle()
-                    }
-                    if noteController.hasAnyNoteContent {
-                        MonochromeButton("Clear Note", isActive: false) {
-                            noteController.clearNote()
-                        }
-                    }
-                }
-
-                Spacer()
-
-                if captureEngine.isRecording {
-                    MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
-                        Task { await captureEngine.stopRecording() }
-                    }
-                } else {
-                    MonochromeButton("Start Recording", isActive: false) {
-                        Task {
-                            if let winID = getWindowID() {
-                                await captureEngine.startRecordingStudioCanvas(
-                                    windowID: winID,
-                                    settings: settingsStore.settings
-                                )
-                            } else {
-                                await captureEngine.startRecording(settings: settingsStore.settings)
+                        if noteController.hasAnyNoteContent {
+                            MonochromeButton("Clear Note", isActive: false) {
+                                noteController.clearNote()
                             }
                         }
                     }
+
+                    Spacer()
+
+                    if captureEngine.isRecording {
+                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
+                            Task { await captureEngine.stopRecording() }
+                        }
+                    } else {
+                        MonochromeButton("Start Recording", isActive: false) {
+                            Task {
+                                if let winID = getWindowID() {
+                                    await captureEngine.startRecordingStudioCanvas(
+                                        windowID: winID,
+                                        settings: settingsStore.settings
+                                    )
+                                } else {
+                                    await captureEngine.startRecording(settings: settingsStore.settings)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Row 2: Media Backdrop
+                HStack(spacing: 8) {
+                    MonochromeButton(
+                        "Media Backdrop",
+                        isActive: revealedToolbarMode == .mediaBackdrop
+                    ) {
+                        if revealedToolbarMode == .mediaBackdrop && settingsStore.settings.canvasMode == .mediaBackdrop {
+                            mediaController.insertAnyBackdropMediaFromPanel()
+                        } else {
+                            revealedToolbarMode = .mediaBackdrop
+                            settingsStore.settings.canvasMode = .mediaBackdrop
+                            showYouTubePicker = false
+                            onSyncPagingOverlay(false, 0, 0)
+                        }
+                    }
+
+                    if revealedToolbarMode == .mediaBackdrop {
+                        MonochromeButton("Insert Image…", isActive: false) {
+                            if mediaController.mediaKind == .none {
+                                mediaController.insertImageFromPanel()
+                            } else {
+                                noteController.insertImageFromPanel()
+                            }
+                        }
+                        MonochromeButton("Insert Video…", isActive: false) {
+                            if mediaController.mediaKind == .none {
+                                mediaController.insertVideoFromPanel()
+                            } else {
+                                noteController.insertVideoFromPanel()
+                            }
+                        }
+                        if mediaController.mediaKind != .none {
+                            MonochromeButton("Clear Media", isActive: false) {
+                                mediaController.clearMedia(resetCount: true)
+                            }
+                        }
+                    }
+
+                    Spacer()
                 }
             }
             .padding(12)
@@ -586,8 +611,8 @@ private struct LiveDraggablePiPBubbleView: View {
         let topY = min(max(0, bounded.origin.y), max(0, canvasSize.height - side))
         let centerX = bubbleX + side / 2.0
         let centerY = topY + side / 2.0
-        // Account for top toolbar height (~58pt) when positioning the floating uncaptured Prev/Next NSPanel
-        let toolbarOffsetY: CGFloat = 58
+        // Account for two-row top toolbar height (~96pt) when positioning the floating uncaptured Prev/Next NSPanel
+        let toolbarOffsetY: CGFloat = 96
 
         ZStack(alignment: .bottomTrailing) {
                 Group {

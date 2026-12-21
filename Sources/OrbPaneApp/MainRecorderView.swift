@@ -408,7 +408,7 @@ public struct MainRecorderView: View {
                         isActive: settingsStore.settings.pipEnabled
                     ) {
                         settingsStore.settings.pipEnabled.toggle()
-                        captureEngine.syncPiPConfig(from: settingsStore.settings)
+                        Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
                     }
 
                     MonochromeButton("Reset Bubble to Bottom-Right", isActive: false) {
@@ -508,7 +508,7 @@ public struct MainRecorderView: View {
                         isActive: settingsStore.settings.pipEnabled
                     ) {
                         settingsStore.settings.pipEnabled.toggle()
-                        captureEngine.syncPiPConfig(from: settingsStore.settings)
+                        Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
                     }
                     MonochromeButton(
                         "AI Captions (Configure in Settings)",

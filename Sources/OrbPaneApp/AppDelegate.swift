@@ -81,10 +81,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             captureEngine.openRegionSelector(settingsStore: settingsStore)
         case .togglePiPBubble:
             settingsStore.settings.pipEnabled.toggle()
-            captureEngine.syncPiPConfig(from: settingsStore.settings)
-            if settingsStore.settings.pipEnabled && !captureEngine.pipEngine.isRunning {
-                Task { await captureEngine.pipEngine.start() }
-            }
+            Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
             studioCanvasController.noteController.refreshExclusionAndFont?()
         case .toggleVirtualPointer:
             settingsStore.settings.virtualPointerEnabled.toggle()
@@ -262,11 +259,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         applyAppearance(mode)
     }
 
-    @objc private func resetAppearanceModeMenuItem(_ sender: NSMenuItem) {
-        settingsStore.settings.appearanceMode = .auto
-        applyAppearance(.auto)
-    }
-
     @objc private func resetAllDefaultsMenuItem(_ sender: NSMenuItem) {
         settingsStore.resetToDefaults()
         applyAppearance(settingsStore.settings.appearanceMode)
@@ -378,14 +370,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             appearanceSubmenu.addItem(modeItem)
             appearanceMenuItems[mode] = modeItem
         }
-        appearanceSubmenu.addItem(.separator())
-        let resetAppearanceItem = NSMenuItem(
-            title: "Reset",
-            action: #selector(resetAppearanceModeMenuItem(_:)),
-            keyEquivalent: ""
-        )
-        resetAppearanceItem.target = self
-        appearanceSubmenu.addItem(resetAppearanceItem)
 
         appearanceSubmenuItem.submenu = appearanceSubmenu
         settingsMenu.addItem(appearanceSubmenuItem)

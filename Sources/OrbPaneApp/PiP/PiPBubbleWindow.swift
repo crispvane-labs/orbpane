@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import OrbPaneCore
 
+/// Custom borderless floating panel that stays draggable & resizable across all connected displays.
+private final class DraggablePiPPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 /// Live floating, draggable, resizable Picture-in-Picture webcam bubble window for
 /// Full Screen and App Window modes. Can be dragged freely across the current screen
 /// or any other connected display, and is excluded from raw SCStream capture so UI
@@ -10,6 +16,11 @@ import OrbPaneCore
 public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var onGeometryChanged: ((NormalizedPiPRect) -> Void)?
+    private var dragStartMouseGlobal: NSPoint?
+    private var dragStartWindowOrigin: NSPoint?
+    private var resizeStartMouseGlobal: NSPoint?
+    private var resizeStartWindowFrame: NSRect?
+    private var isProgrammaticFrameUpdate: Bool = false
 
     public var windowID: CGWindowID? {
         guard let num = panel?.windowNumber, num > 0 else { return nil }
@@ -53,7 +64,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
             height: bounded.height
         )
 
-        let newPanel = NSPanel(
+        let newPanel = DraggablePiPPanel(
             contentRect: initialFrame,
             styleMask: [.borderless, .resizable, .nonactivatingPanel],
             backing: .buffered,
@@ -63,6 +74,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         newPanel.isOpaque = false
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = true
+        newPanel.isMovable = true
         newPanel.isMovableByWindowBackground = true
         newPanel.minSize = NSSize(width: 120, height: 120)
         newPanel.maxSize = NSSize(width: 600, height: 600)
@@ -73,6 +85,18 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         let rootView = PiPBubbleOverlayView(
             pipEngine: pipEngine,
             settingsStore: settingsStore,
+            onDragChanged: { [weak self] in
+                self?.handleDragChanged()
+            },
+            onDragEnded: { [weak self] in
+                self?.handleDragEnded()
+            },
+            onResizeChanged: { [weak self] in
+                self?.handleResizeChanged()
+            },
+            onResizeEnded: { [weak self] in
+                self?.handleResizeEnded()
+            },
             onClose: { [weak self] in
                 settingsStore.settings.pipEnabled = false
                 self?.hide()
@@ -87,9 +111,10 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
-    public func resetFrame(to normalized: NormalizedPiPRect) {
+    public func resetFrame(to normalized: NormalizedPiPRect, targetScreen: NSScreen? = nil) {
         guard let panel else { return }
-        let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenFrame = (targetScreen ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let bounded = PiPGeometryMath.boundedFrame(
             in: screenFrame.size,
             normalized: normalized,
@@ -99,7 +124,56 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         )
         let appKitY = screenFrame.origin.y + max(0, screenFrame.height - bounded.origin.y - bounded.height)
         let rect = NSRect(x: screenFrame.origin.x + bounded.origin.x, y: appKitY, width: bounded.width, height: bounded.height)
-        panel.setFrame(rect, display: true)
+        isProgrammaticFrameUpdate = true
+        panel.setFrame(rect, display: true, animate: false)
+        isProgrammaticFrameUpdate = false
+    }
+
+    private func handleDragChanged() {
+        guard let panel else { return }
+        let currentMouse = NSEvent.mouseLocation
+        if dragStartMouseGlobal == nil {
+            dragStartMouseGlobal = currentMouse
+            dragStartWindowOrigin = panel.frame.origin
+        }
+        guard let startMouse = dragStartMouseGlobal, let startOrigin = dragStartWindowOrigin else { return }
+        let newOrigin = NSPoint(
+            x: startOrigin.x + (currentMouse.x - startMouse.x),
+            y: startOrigin.y + (currentMouse.y - startMouse.y)
+        )
+        panel.setFrameOrigin(newOrigin)
+        publishGeometry()
+    }
+
+    private func handleDragEnded() {
+        dragStartMouseGlobal = nil
+        dragStartWindowOrigin = nil
+        publishGeometry()
+    }
+
+    private func handleResizeChanged() {
+        guard let panel else { return }
+        let currentMouse = NSEvent.mouseLocation
+        if resizeStartMouseGlobal == nil {
+            resizeStartMouseGlobal = currentMouse
+            resizeStartWindowFrame = panel.frame
+        }
+        guard let startMouse = resizeStartMouseGlobal, let startFrame = resizeStartWindowFrame else { return }
+        let dx = currentMouse.x - startMouse.x
+        let dy = startMouse.y - currentMouse.y // dragging downward increases height in AppKit coords
+        let delta = max(dx, dy)
+        let newSide = min(600, max(120, startFrame.width + delta))
+        // Keep top-left corner anchored while resizing from bottom-right
+        let newOriginY = startFrame.maxY - newSide
+        let newFrame = NSRect(x: startFrame.minX, y: newOriginY, width: newSide, height: newSide)
+        panel.setFrame(newFrame, display: true)
+        publishGeometry()
+    }
+
+    private func handleResizeEnded() {
+        resizeStartMouseGlobal = nil
+        resizeStartWindowFrame = nil
+        publishGeometry()
     }
 
     public func windowDidMove(_ notification: Notification) {
@@ -111,7 +185,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     }
 
     private func publishGeometry() {
-        guard let panel else { return }
+        guard !isProgrammaticFrameUpdate, let panel else { return }
         // Uses the current display the bubble was dragged onto (supports multi-display setups!)
         let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let normalized = PiPGeometryMath.normalizedRect(fromAppKitWindowFrame: panel.frame, screenFrame: screenFrame)
@@ -122,13 +196,17 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
 private struct PiPBubbleOverlayView: View {
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var settingsStore: AppSettingsStore
+    let onDragChanged: () -> Void
+    let onDragEnded: () -> Void
+    let onResizeChanged: () -> Void
+    let onResizeEnded: () -> Void
     let onClose: () -> Void
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                // Nearly-invisible 1% hit surface so Transparent Person-Only mode stays draggable anywhere
+                // Interactive drag hit surface so click-and-hold repositions across any display even in Transparent mode
                 Color.black.opacity(0.01)
 
                 if let cgImage = pipEngine.previewImage {
@@ -156,6 +234,12 @@ private struct PiPBubbleOverlayView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { _ in onDragChanged() }
+                    .onEnded { _ in onDragEnded() }
+            )
             .overlay(alignment: .topTrailing) {
                 Button(action: onClose) {
                     ZStack {
@@ -170,6 +254,25 @@ private struct PiPBubbleOverlayView: View {
                 .buttonStyle(.plain)
                 .padding(4)
                 .help("Hide PiP Webcam Bubble (not captured in recording)")
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Text("⤢")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.black)
+                    )
+                    .padding(4)
+                    .contentShape(Circle())
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { _ in onResizeChanged() }
+                            .onEnded { _ in onResizeEnded() }
+                    )
+                    .help("Drag to resize PiP Webcam Bubble")
             }
         }
     }

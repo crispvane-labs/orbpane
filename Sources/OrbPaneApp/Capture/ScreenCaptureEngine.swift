@@ -182,6 +182,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var outputFolderURL: URL?
     @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
     @Published public private(set) var isPiPBubbleVisible: Bool = false
+    public var isStudioCanvasOpen: Bool = false
 
     public let pipEngine = WebcamPiPEngine()
     private let pipWindowController = PiPBubbleWindowController()
@@ -259,6 +260,10 @@ public final class ScreenCaptureEngine: ObservableObject {
     }
 
     public func showPiPBubble(settingsStore: AppSettingsStore) async {
+        guard !isStudioCanvasOpen else {
+            hideFloatingPiPWindowOnly()
+            return
+        }
         pipEngine.syncConfig(from: settingsStore.settings)
         await pipEngine.start()
         pipWindowController.show(pipEngine: pipEngine, settingsStore: settingsStore) { [weak self] updatedNorm in
@@ -276,10 +281,40 @@ public final class ScreenCaptureEngine: ObservableObject {
         isPiPBubbleVisible = pipWindowController.isVisible
     }
 
+    /// Hides the floating external PiP window without stopping the camera engine
+    /// (used when Studio Canvas is active so only Studio Canvas's own PiP bubble is shown).
+    public func hideFloatingPiPWindowOnly() {
+        pipWindowController.hide()
+        isPiPBubbleVisible = false
+    }
+
     public func hidePiPBubble() {
         pipWindowController.hide()
         pipEngine.stop()
         isPiPBubbleVisible = false
+    }
+
+    /// Synchronizes floating external PiP window visibility with `settingsStore.settings.pipEnabled`,
+    /// capture mode (`App Window` / `Full Screen`), and Studio Canvas active state.
+    public func syncPiPVisibility(settingsStore: AppSettingsStore) async {
+        let settings = settingsStore.settings
+        syncPiPConfig(from: settings)
+        if !settings.pipEnabled {
+            hidePiPBubble()
+            return
+        }
+        if isStudioCanvasOpen {
+            hideFloatingPiPWindowOnly()
+            if !pipEngine.isRunning {
+                await pipEngine.start()
+            }
+            return
+        }
+        if settings.captureMode == .appWindow || settings.captureMode == .fullScreen {
+            await showPiPBubble(settingsStore: settingsStore)
+        } else {
+            hideFloatingPiPWindowOnly()
+        }
     }
 
     public func resetPiPBubblePosition(settingsStore: AppSettingsStore) {
@@ -289,7 +324,18 @@ public final class ScreenCaptureEngine: ObservableObject {
         settingsStore.settings.pipNormalizedY = defaultNorm.y
         settingsStore.settings.pipNormalizedWidth = defaultNorm.width
         settingsStore.settings.pipNormalizedHeight = defaultNorm.height
-        pipWindowController.resetFrame(to: defaultNorm)
+
+        var targetScreen: NSScreen? = NSScreen.main ?? NSScreen.screens.first
+        if settingsStore.settings.captureMode == .fullScreen, let dispID = selectedDisplayID {
+            for screen in NSScreen.screens {
+                if let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                   CGDirectDisplayID(screenID.uint32Value) == dispID {
+                    targetScreen = screen
+                    break
+                }
+            }
+        }
+        pipWindowController.resetFrame(to: defaultNorm, targetScreen: targetScreen)
         activeStateBox?.updatePiP(
             enabled: settingsStore.settings.pipEnabled,
             normalizedRect: defaultNorm,
