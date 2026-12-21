@@ -69,12 +69,21 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(deck.slides.count, 1)
         XCTAssertEqual(deck.currentSlide.backdropKind, .none)
 
-        // Adding up to 88 slides succeeds; 89th is blocked by cybersecurity cap
-        for _ in 1..<CanvasSecurityLimits.maxObjectsPerFunction {
+        // Adding up to default 888 slides succeeds; 889th is blocked
+        XCTAssertEqual(CanvasSecurityLimits.defaultMaxSlidesLimit, 888)
+        for _ in 1..<CanvasSecurityLimits.defaultMaxSlidesLimit {
             XCTAssertTrue(deck.addSlide())
         }
-        XCTAssertEqual(deck.slides.count, 88)
+        XCTAssertEqual(deck.slides.count, 888)
         XCTAssertFalse(deck.addSlide())
-        XCTAssertEqual(deck.slides.count, 88)
+        XCTAssertEqual(deck.slides.count, 888)
+
+        // Custom user max slides limit (e.g. 5) is respected
+        var smallDeck = SlideDeckState()
+        for _ in 1..<5 {
+            XCTAssertTrue(smallDeck.addSlide(maxLimit: 5))
+        }
+        XCTAssertEqual(smallDeck.slides.count, 5)
+        XCTAssertFalse(smallDeck.addSlide(maxLimit: 5))
     }
 }

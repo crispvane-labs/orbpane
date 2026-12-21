@@ -75,7 +75,7 @@ public final class NoteCanvasController: ObservableObject {
             return
         }
 
-        let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 1920)
+        let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 3840)
         let aspect = max(0.3, min(3.0, rawImg.size.width / max(rawImg.size.height, 1)))
         let width: CGFloat = 380
         let height: CGFloat = (width / aspect).rounded()
@@ -505,6 +505,307 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             }
             if abs(noteController.currentFontSize - optimalSize) >= 0.5 {
                 noteController.currentFontSize = optimalSize
+            }
+        }
+
+        private func makeNSFont(family: NoteFontFamily, size: CGFloat) -> NSFont {
+            switch family {
+            case .systemSans:
+                return NSFont.systemFont(ofSize: size, weight: .semibold)
+            case .serif:
+                return NSFont(name: "Georgia", size: size) ?? NSFont.systemFont(ofSize: size, weight: .regular)
+            case .monospace:
+                return NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
+            case .rounded:
+                let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+                if let desc = base.fontDescriptor.withDesign(.rounded), let f = NSFont(descriptor: desc, size: size) {
+                    return f
+                }
+                return base
+            case .avenirNext:
+                return NSFont(name: "Avenir Next Demi Bold", size: size) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+            }
+        }
+
+        private func resolvedTextColor(hex: String, colorScheme: ColorScheme) -> NSColor {
+            if hex.uppercased() == NoteFontColorPresets.autoContrastToken {
+                return colorScheme == .dark ? .white : .black
+            }
+            if let rgba = RGBAColor(hex: hex) {
+                return NSColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1.0)
+            }
+            return colorScheme == .dark ? .white : .black
+        }
+    }
+}
+
+/// Non-scrolling, slide-bounded rich text editor for Studio Canvas Slides mode.
+/// - Auto-scales from largest fitting font down to 17 pt minimum.
+/// - Wraps 360° around the pinned PiP webcam bubble and all embedded slide objects.
+/// - Strictly rejects extra typing when full at 17 pt (no scrollbar, no overflow, never shrinks below 17 pt).
+public struct SlideTextEditorRepresentable: NSViewRepresentable {
+    @ObservedObject public var settingsStore: AppSettingsStore
+    @ObservedObject public var mediaController: MediaBackdropController
+    public let stageSize: CGSize
+    public let fullCanvasSize: CGSize
+    public let sidebarWidth: CGFloat
+    public let colorScheme: ColorScheme
+
+    public init(
+        settingsStore: AppSettingsStore,
+        mediaController: MediaBackdropController,
+        stageSize: CGSize,
+        fullCanvasSize: CGSize,
+        sidebarWidth: CGFloat,
+        colorScheme: ColorScheme
+    ) {
+        self.settingsStore = settingsStore
+        self.mediaController = mediaController
+        self.stageSize = stageSize
+        self.fullCanvasSize = fullCanvasSize
+        self.sidebarWidth = sidebarWidth
+        self.colorScheme = colorScheme
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(settingsStore: settingsStore, mediaController: mediaController)
+    }
+
+    public func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
+        scrollView.borderType = .noBorder
+
+        let textView = NSTextView()
+        textView.drawsBackground = false
+        textView.backgroundColor = .clear
+        textView.isRichText = true
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width, .height]
+        textView.textContainerInset = NSSize(width: 24, height: 24)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.heightTracksTextView = false
+        textView.textContainer?.containerSize = NSSize(
+            width: max(200, stageSize.width - 48),
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.delegate = context.coordinator
+
+        scrollView.documentView = textView
+        context.coordinator.scrollView = scrollView
+        context.coordinator.textView = textView
+        context.coordinator.syncFromCurrentSlide(
+            stageSize: stageSize,
+            fullCanvasSize: fullCanvasSize,
+            sidebarWidth: sidebarWidth,
+            colorScheme: colorScheme
+        )
+        return scrollView
+    }
+
+    public func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.syncFromCurrentSlide(
+            stageSize: stageSize,
+            fullCanvasSize: fullCanvasSize,
+            sidebarWidth: sidebarWidth,
+            colorScheme: colorScheme
+        )
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, NSTextViewDelegate {
+        let settingsStore: AppSettingsStore
+        let mediaController: MediaBackdropController
+        weak var scrollView: NSScrollView?
+        weak var textView: NSTextView?
+        private var activeSlideID: UUID?
+        private var latestStageSize: CGSize = .zero
+        private var latestFullCanvasSize: CGSize = .zero
+        private var latestSidebarWidth: CGFloat = 156
+        private var latestColorScheme: ColorScheme = .dark
+        private var isUpdatingLayout = false
+
+        init(settingsStore: AppSettingsStore, mediaController: MediaBackdropController) {
+            self.settingsStore = settingsStore
+            self.mediaController = mediaController
+        }
+
+        func syncFromCurrentSlide(
+            stageSize: CGSize,
+            fullCanvasSize: CGSize,
+            sidebarWidth: CGFloat,
+            colorScheme: ColorScheme
+        ) {
+            latestStageSize = stageSize
+            latestFullCanvasSize = fullCanvasSize
+            latestSidebarWidth = sidebarWidth
+            latestColorScheme = colorScheme
+
+            guard let textView else { return }
+            let slide = mediaController.currentSlide
+            if activeSlideID != slide.id {
+                activeSlideID = slide.id
+                if textView.string != slide.text {
+                    textView.string = slide.text
+                }
+            } else if slide.text.isEmpty && !textView.string.isEmpty {
+                textView.string = ""
+            }
+
+            textView.frame = NSRect(origin: .zero, size: stageSize)
+            textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
+            applySlideLayout()
+        }
+
+        public func textView(
+            _ textView: NSTextView,
+            shouldChangeTextIn affectedCharRange: NSRange,
+            replacementString: String?
+        ) -> Bool {
+            guard let replacement = replacementString else { return true }
+            // Always allow deletions / shortening
+            if replacement.isEmpty { return true }
+
+            let current = textView.string as NSString
+            guard affectedCharRange.location <= current.length,
+                  affectedCharRange.location + affectedCharRange.length <= current.length else {
+                return false
+            }
+            let proposed = current.replacingCharacters(in: affectedCharRange, with: replacement)
+            return doesTextFitAtMinFont(proposed, in: textView)
+        }
+
+        public func textDidChange(_ notification: Notification) {
+            guard let textView else { return }
+            mediaController.updateCurrentSlideText(textView.string)
+            applySlideLayout()
+        }
+
+        private func buildExclusionPaths(for textView: NSTextView) -> [NSBezierPath] {
+            var paths: [NSBezierPath] = []
+            let settings = settingsStore.settings
+
+            // 1. Pinned PiP webcam bubble (converted from full canvas coords into slide stage coords)
+            if settings.pipEnabled, latestFullCanvasSize.width > 100, latestFullCanvasSize.height > 100 {
+                let norm = NormalizedPiPRect(
+                    x: settings.pipNormalizedX,
+                    y: settings.pipNormalizedY,
+                    width: settings.pipNormalizedWidth,
+                    height: settings.pipNormalizedHeight
+                )
+                let bounded = PiPGeometryMath.boundedFrame(
+                    in: latestFullCanvasSize,
+                    normalized: norm,
+                    isCustomPositioned: settings.pipIsCustomPositioned,
+                    margin: 16,
+                    minSide: 110
+                )
+                let localX = bounded.origin.x - latestSidebarWidth
+                let pipRect = CGRect(
+                    x: max(0, localX - textView.textContainerInset.width - 18),
+                    y: max(0, bounded.origin.y - textView.textContainerInset.height - 18),
+                    width: bounded.width + 36,
+                    height: bounded.height + 36
+                )
+                if pipRect.maxX > 0 && pipRect.minX < latestStageSize.width {
+                    switch settings.pipShape {
+                    case .circle:
+                        paths.append(NSBezierPath(roundedRect: pipRect, xRadius: 16, yRadius: 16))
+                    case .roundedRectangle:
+                        paths.append(NSBezierPath(rect: pipRect))
+                    }
+                }
+            }
+
+            // 2. All embedded objects on the current slide (images, local videos, YouTube)
+            for obj in mediaController.currentSlideEmbeddedObjects {
+                let objRect = obj.documentExclusionRect(
+                    textContainerInset: textView.textContainerInset,
+                    padding: 16
+                )
+                paths.append(NSBezierPath(rect: objRect))
+            }
+            return paths
+        }
+
+        private func doesTextFitAtMinFont(_ candidateText: String, in textView: NSTextView) -> Bool {
+            let availableHeight = max(80, latestStageSize.height - textView.textContainerInset.height * 2.0)
+            let containerWidth = max(120, latestStageSize.width - textView.textContainerInset.width * 2.0)
+
+            let testStorage = NSTextStorage(string: candidateText)
+            let chosenFamily = NoteFontFamily(rawValue: settingsStore.settings.textFontFamily) ?? .systemSans
+            let minFont = makeNSFont(family: chosenFamily, size: DynamicFontSizer.defaultMinFontSize)
+            testStorage.addAttribute(.font, value: minFont, range: NSRange(location: 0, length: testStorage.length))
+
+            let testLayout = NSLayoutManager()
+            let testContainer = NSTextContainer(containerSize: NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude))
+            testContainer.lineFragmentPadding = textView.textContainer?.lineFragmentPadding ?? 5
+            testContainer.exclusionPaths = buildExclusionPaths(for: textView)
+            testLayout.addTextContainer(testContainer)
+            testStorage.addLayoutManager(testLayout)
+            testLayout.ensureLayout(for: testContainer)
+
+            let usedHeight = testLayout.usedRect(for: testContainer).height
+            return usedHeight <= availableHeight + 0.5
+        }
+
+        private func applySlideLayout() {
+            guard !isUpdatingLayout,
+                  let textView,
+                  let textContainer = textView.textContainer,
+                  let layoutManager = textView.layoutManager else {
+                return
+            }
+            guard latestStageSize.width > 100, latestStageSize.height > 100 else { return }
+            isUpdatingLayout = true
+            defer { isUpdatingLayout = false }
+
+            let availableHeight = max(80, latestStageSize.height - textView.textContainerInset.height * 2.0)
+            textContainer.containerSize = NSSize(
+                width: max(120, latestStageSize.width - textView.textContainerInset.width * 2.0),
+                height: CGFloat.greatestFiniteMagnitude
+            )
+            textContainer.exclusionPaths = buildExclusionPaths(for: textView)
+
+            let rawText = textView.string
+            let chosenFamily = NoteFontFamily(rawValue: settingsStore.settings.textFontFamily) ?? .systemSans
+            let chosenColor = resolvedTextColor(hex: settingsStore.settings.textFontColorHex, colorScheme: latestColorScheme)
+
+            let optimalSize = DynamicFontSizer.computeOptimalFontSize(
+                textIsEmpty: rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                availableHeight: availableHeight
+            ) { candidateSize in
+                guard let storage = textView.textStorage else { return 0 }
+                let testFont = self.makeNSFont(family: chosenFamily, size: candidateSize)
+                let fullRange = NSRange(location: 0, length: storage.length)
+                storage.beginEditing()
+                storage.addAttribute(.font, value: testFont, range: fullRange)
+                storage.endEditing()
+                layoutManager.ensureLayout(for: textContainer)
+                return layoutManager.usedRect(for: textContainer).height
+            }
+
+            let finalFont = makeNSFont(family: chosenFamily, size: max(DynamicFontSizer.defaultMinFontSize, optimalSize))
+            textView.typingAttributes = [
+                .font: finalFont,
+                .foregroundColor: chosenColor
+            ]
+            if let storage = textView.textStorage, storage.length > 0 {
+                let fullRange = NSRange(location: 0, length: storage.length)
+                storage.beginEditing()
+                storage.addAttribute(.font, value: finalFont, range: fullRange)
+                storage.addAttribute(.foregroundColor, value: chosenColor, range: fullRange)
+                storage.endEditing()
+                layoutManager.ensureLayout(for: textContainer)
             }
         }
 

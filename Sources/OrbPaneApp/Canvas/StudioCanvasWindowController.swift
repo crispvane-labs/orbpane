@@ -232,6 +232,15 @@ private struct StudioCanvasRootView: View {
 
                     Spacer()
 
+                    MonochromeButton(
+                        settingsStore.settings.pipEnabled ? "PiP Bubble On" : "PiP Bubble Off",
+                        isActive: settingsStore.settings.pipEnabled
+                    ) {
+                        settingsStore.settings.pipEnabled.toggle()
+                        Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
+                        noteController.refreshExclusionAndFont?()
+                    }
+
                     if captureEngine.isRecording {
                         MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
                             Task { await captureEngine.stopRecording() }
@@ -258,30 +267,21 @@ private struct StudioCanvasRootView: View {
                         "Slides",
                         isActive: revealedToolbarMode == .mediaBackdrop
                     ) {
-                        if revealedToolbarMode == .mediaBackdrop && settingsStore.settings.canvasMode == .mediaBackdrop {
-                            mediaController.insertAnyBackdropMediaFromPanel()
-                        } else {
-                            revealedToolbarMode = .mediaBackdrop
-                            settingsStore.settings.canvasMode = .mediaBackdrop
-                            showYouTubePicker = false
-                            onSyncPagingOverlay(false, 0, 0)
-                        }
+                        revealedToolbarMode = .mediaBackdrop
+                        settingsStore.settings.canvasMode = .mediaBackdrop
+                        showYouTubePicker = false
+                        onSyncPagingOverlay(false, 0, 0)
                     }
 
                     if revealedToolbarMode == .mediaBackdrop {
+                        MonochromeButton("Insert Backdrop", isActive: false) {
+                            mediaController.insertAnyBackdropMediaFromPanel()
+                        }
                         MonochromeButton("Insert Image", isActive: false) {
-                            if mediaController.mediaKind == .none {
-                                mediaController.insertImageFromPanel()
-                            } else {
-                                mediaController.insertEmbeddedImageOnCurrentSlide()
-                            }
+                            mediaController.insertEmbeddedImageOnCurrentSlide()
                         }
                         MonochromeButton("Insert Video", isActive: false) {
-                            if mediaController.mediaKind == .none {
-                                mediaController.insertVideoFromPanel()
-                            } else {
-                                mediaController.insertEmbeddedVideoOnCurrentSlide()
-                            }
+                            mediaController.insertEmbeddedVideoOnCurrentSlide()
                         }
                         MonochromeButton("Insert YouTube", isActive: showYouTubePicker && settingsStore.settings.canvasMode == .mediaBackdrop) {
                             settingsStore.settings.canvasMode = .mediaBackdrop
@@ -299,7 +299,7 @@ private struct StudioCanvasRootView: View {
 
                     if revealedToolbarMode == .mediaBackdrop {
                         MonochromeButton("Add Slide", isActive: false) {
-                            mediaController.addSlide()
+                            mediaController.addSlide(maxLimit: settingsStore.settings.maxSlidesLimit)
                         }
                         MonochromeButton("Delete Slide", isActive: false) {
                             mediaController.deleteCurrentSlide()
@@ -422,11 +422,23 @@ private struct StudioCanvasRootView: View {
                             ZStack(alignment: .topLeading) {
                                 mediaBackdropLayer(size: slideStageSize, palette: palette)
 
+                                // Non-scrolling, 17 pt–min auto-scaling Slide Text layer (wraps around PiP & embedded objects)
+                                SlideTextEditorRepresentable(
+                                    settingsStore: settingsStore,
+                                    mediaController: mediaController,
+                                    stageSize: slideStageSize,
+                                    fullCanvasSize: geo.size,
+                                    sidebarWidth: 156,
+                                    colorScheme: colorScheme
+                                )
+                                .frame(width: slideStageSize.width, height: slideStageSize.height)
+
                                 ForEach(mediaController.currentSlideEmbeddedObjects) { obj in
                                     DraggableEmbeddedObjectView(
                                         object: obj,
                                         scrollOffsetY: 0,
                                         canvasSize: slideStageSize,
+                                        clampVerticallyToCanvas: true,
                                         image: mediaController.slideHighResImages[obj.id],
                                         player: mediaController.slideVideoPlayers[obj.id],
                                         onUpdateFrame: { x, y, w, h in
@@ -456,6 +468,7 @@ private struct StudioCanvasRootView: View {
                                 object: obj,
                                 scrollOffsetY: noteController.scrollOffsetY,
                                 canvasSize: geo.size,
+                                clampVerticallyToCanvas: false,
                                 image: noteController.highResImages[obj.id],
                                 player: noteController.videoPlayers[obj.id],
                                 onUpdateFrame: { x, y, w, h in
@@ -656,43 +669,21 @@ private struct StudioCanvasRootView: View {
                     Image(nsImage: img)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFit()
+                        .antialiased(true)
+                        .scaledToFill()
                         .frame(width: size.width, height: size.height)
+                        .clipped()
                 }
 
             case .video:
                 if let player = mediaController.player {
-                    CanvasAVPlayerRepresentable(player: player)
+                    CanvasAVPlayerRepresentable(player: player, videoGravity: .resizeAspectFill)
                         .frame(width: size.width, height: size.height)
+                        .clipped()
                 }
 
             case .none:
-                if mediaController.currentSlideEmbeddedObjects.isEmpty {
-                    VStack(spacing: 14) {
-                        Text("Slide \(mediaController.slideDeck.selectedIndex + 1)")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(palette.primaryText)
-                        Text(mediaController.statusMessage)
-                            .font(.system(size: 13))
-                            .foregroundStyle(palette.secondaryText)
-                        if revealedToolbarMode == .mediaBackdrop {
-                            HStack(spacing: 12) {
-                                MonochromeButton("Insert Image", isActive: false) {
-                                    mediaController.insertImageFromPanel()
-                                }
-                                MonochromeButton("Insert Video", isActive: false) {
-                                    mediaController.insertVideoFromPanel()
-                                }
-                                MonochromeButton("Insert YouTube", isActive: showYouTubePicker) {
-                                    settingsStore.settings.canvasMode = .mediaBackdrop
-                                    youtubeError = nil
-                                    showYouTubePicker.toggle()
-                                }
-                            }
-                        }
-                    }
-                    .padding(24)
-                }
+                EmptyView()
             }
         }
         .frame(width: size.width, height: size.height)
@@ -862,6 +853,7 @@ private struct DraggableEmbeddedObjectView: View {
     let object: CanvasEmbeddedObject
     let scrollOffsetY: CGFloat
     let canvasSize: CGSize
+    let clampVerticallyToCanvas: Bool
     let image: NSImage?
     let player: AVPlayer?
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
@@ -944,8 +936,9 @@ private struct DraggableEmbeddedObjectView: View {
                             let baseW = resizeStartW ?? object.width
                             let baseH = resizeStartH ?? object.height
                             let ratio = baseH / max(baseW, 1)
-                            let nextW = min(max(baseW + value.translation.width, 160), max(200, canvasSize.width - 40))
-                            let nextH = min(max(nextW * ratio, 110), 720)
+                            let nextW = min(max(baseW + value.translation.width, 160), max(200, canvasSize.width - object.docX))
+                            let maxH = clampVerticallyToCanvas ? max(110, canvasSize.height - object.docY) : 720
+                            let nextH = min(max(nextW * ratio, 110), maxH)
                             onUpdateFrame(object.docX, object.docY, nextW, nextH)
                         }
                         .onEnded { _ in
@@ -998,7 +991,8 @@ private struct DraggableEmbeddedObjectView: View {
                 let startX = dragStartDocX ?? object.docX
                 let startY = dragStartDocY ?? object.docY
                 let nextX = min(max(0, startX + value.translation.width), max(0, canvasSize.width - object.width))
-                let nextY = max(0, startY + value.translation.height)
+                let rawY = max(0, startY + value.translation.height)
+                let nextY = clampVerticallyToCanvas ? min(rawY, max(0, canvasSize.height - object.height)) : rawY
                 onUpdateFrame(nextX, nextY, object.width, object.height)
             }
             .onEnded { _ in
@@ -1036,7 +1030,7 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
     private func loadEmbed(in webView: WKWebView, coordinator: Coordinator) {
         coordinator.loadedVideoID = videoID
         let origin = "https://crispvanelabs.com"
-        let embedSrc = "https://www.youtube.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&enablejsapi=1&origin=\(origin)"
+        let embedSrc = "https://www.youtube.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&enablejsapi=1&vq=hd2160&origin=\(origin)"
         let html = """
         <!DOCTYPE html>
         <html>

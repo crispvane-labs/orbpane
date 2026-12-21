@@ -74,6 +74,7 @@ public struct SettingsWindowView: View {
     public let onAppearanceChanged: (AppearanceMode) -> Void
     @State private var pendingConsentPrompt: Bool = false
     @State private var draftKeys: [UUID: String] = [:]
+    @State private var maxSlidesText: String = ""
 
     public init(
         settingsStore: AppSettingsStore,
@@ -106,10 +107,36 @@ public struct SettingsWindowView: View {
                                 onAppearanceChanged(mode)
                             }
                         }
-                        MonochromeButton("Reset", isActive: false) {
-                            settingsStore.settings.appearanceMode = .auto
-                            onAppearanceChanged(.auto)
-                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Slides — Max Slides Limit")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 10) {
+                        TextField("888", text: $maxSlidesText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 120)
+                            .onAppear {
+                                maxSlidesText = String(settingsStore.settings.maxSlidesLimit)
+                            }
+                            .onChange(of: maxSlidesText) { _, newValue in
+                                let digitsOnly = newValue.filter(\.isNumber)
+                                if digitsOnly != newValue {
+                                    maxSlidesText = digitsOnly
+                                }
+                                if let parsed = Int(digitsOnly), parsed >= 1 {
+                                    let clamped = min(parsed, 99_999)
+                                    settingsStore.settings.maxSlidesLimit = clamped
+                                    if String(clamped) != digitsOnly {
+                                        maxSlidesText = String(clamped)
+                                    }
+                                }
+                            }
+                        Text("Default: \(CanvasSecurityLimits.defaultMaxSlidesLimit) slides (numbers only)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
                     }
                 }
 

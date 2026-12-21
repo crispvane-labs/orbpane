@@ -44,7 +44,15 @@ public final class MediaBackdropController: ObservableObject {
     }
 
     public var currentSlideHasAnyContent: Bool {
-        mediaKind != .none || !currentSlideEmbeddedObjects.isEmpty
+        mediaKind != .none
+            || !currentSlideEmbeddedObjects.isEmpty
+            || !slideDeck.currentSlide.text.isEmpty
+    }
+
+    public func updateCurrentSlideText(_ text: String) {
+        if slideDeck.currentSlide.text != text {
+            slideDeck.updateCurrentText(text)
+        }
     }
 
     private var totalEmbeddedImageCount: Int {
@@ -61,10 +69,10 @@ public final class MediaBackdropController: ObservableObject {
 
     // MARK: - Google Slides–Style Deck Management
 
-    public func addSlide() {
+    public func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) {
         pauseCurrentSlidePlayback()
-        guard slideDeck.addSlide() else {
-            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) slides allowed."
+        guard slideDeck.addSlide(maxLimit: maxLimit) else {
+            limitNotice = "Security limit reached: maximum \(max(1, maxLimit)) slides allowed."
             return
         }
         limitNotice = nil
@@ -183,14 +191,15 @@ public final class MediaBackdropController: ObservableObject {
         let classified = forceVideo ? CanvasMediaKind.video(url) : CanvasMediaValidator.classify(url: url)
         switch classified {
         case .image(let imgURL):
-            guard let img = NSImage(contentsOf: imgURL) else {
+            guard let rawImg = NSImage(contentsOf: imgURL) else {
                 statusMessage = "Could not load image: \(imgURL.lastPathComponent)"
                 return
             }
-            self.loadedImage = img
+            let upscaledImg = Self.upscaleHighQuality(rawImg, targetLongEdge: 3840)
+            self.loadedImage = upscaledImg
             self.mediaKind = .image(imgURL)
             self.slideDeck.updateCurrentBackdrop(.image(imgURL))
-            self.slideThumbnails[slideDeck.currentSlide.id] = img
+            self.slideThumbnails[slideDeck.currentSlide.id] = upscaledImg
             if incrementCount { self.insertedBackdropCount += 1 }
             self.limitNotice = nil
             self.statusMessage = "Slide \(slideDeck.selectedIndex + 1): \(imgURL.lastPathComponent)"
@@ -276,7 +285,7 @@ public final class MediaBackdropController: ObservableObject {
             if didAccess { url.stopAccessingSecurityScopedResource() }
             return
         }
-        let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 1920)
+        let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 3840)
         let aspect = max(0.3, min(3.0, rawImg.size.width / max(rawImg.size.height, 1)))
         let width: CGFloat = 380
         let height: CGFloat = (width / aspect).rounded()
@@ -419,6 +428,7 @@ public final class MediaBackdropController: ObservableObject {
             cleanupEmbeddedObjectResources(id: obj.id)
         }
         slideThumbnails.removeValue(forKey: slideDeck.currentSlide.id)
+        slideDeck.updateCurrentText("")
         slideDeck.updateCurrentBackdrop(.none)
         slideDeck.updateCurrentEmbeddedObjects([])
         if resetCount {
@@ -474,15 +484,17 @@ public final class MediaBackdropController: ObservableObject {
 
 public struct CanvasAVPlayerRepresentable: NSViewRepresentable {
     public let player: AVPlayer
+    public let videoGravity: AVLayerVideoGravity
 
-    public init(player: AVPlayer) {
+    public init(player: AVPlayer, videoGravity: AVLayerVideoGravity = .resizeAspect) {
         self.player = player
+        self.videoGravity = videoGravity
     }
 
     public func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .none
-        view.videoGravity = .resizeAspect
+        view.videoGravity = videoGravity
         view.player = player
         return view
     }
@@ -490,6 +502,9 @@ public struct CanvasAVPlayerRepresentable: NSViewRepresentable {
     public func updateNSView(_ nsView: AVPlayerView, context: Context) {
         if nsView.player !== player {
             nsView.player = player
+        }
+        if nsView.videoGravity != videoGravity {
+            nsView.videoGravity = videoGravity
         }
     }
 }

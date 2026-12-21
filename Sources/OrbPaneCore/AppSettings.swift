@@ -149,6 +149,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var canvasMode: CanvasMode
     public var textFontFamily: String
     public var textFontColorHex: String
+    public var maxSlidesLimit: Int
 
     public var captionsEnabled: Bool
     public var captionsConsentGranted: Bool
@@ -182,6 +183,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         canvasMode: CanvasMode = .screenCapture,
         textFontFamily: String = "System Sans",
         textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
+        maxSlidesLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit,
         captionsEnabled: Bool = false,
         captionsConsentGranted: Bool = false,
         captionKeySlots: [CaptionAPIKeySlot] = [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)],
@@ -213,6 +215,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.canvasMode = canvasMode
         self.textFontFamily = textFontFamily
         self.textFontColorHex = textFontColorHex
+        self.maxSlidesLimit = max(1, min(maxSlidesLimit, 99_999))
         self.captionsEnabled = captionsEnabled
         self.captionsConsentGranted = captionsConsentGranted
         self.captionKeySlots = captionKeySlots.isEmpty

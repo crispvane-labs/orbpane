@@ -21,26 +21,33 @@ public enum CanvasMediaKind: Equatable, Sendable {
 
 public enum CanvasSecurityLimits {
     /// Cybersecurity cap: maximum number of inserted objects allowed per function
-    /// (Slides / Media Backdrop, Insert Image, Insert Video, Insert Embedded YouTube).
+    /// (Insert Backdrop, Insert Image, Insert Video, Insert Embedded YouTube).
     public static let maxObjectsPerFunction: Int = 88
 
-    public static func canInsert(currentCount: Int) -> Bool {
-        currentCount >= 0 && currentCount < maxObjectsPerFunction
+    /// Default maximum slides limit in Slides mode (user-configurable in Settings).
+    public static let defaultMaxSlidesLimit: Int = 888
+
+    public static func canInsert(currentCount: Int, limit: Int = maxObjectsPerFunction) -> Bool {
+        let safeLimit = max(1, limit)
+        return currentCount >= 0 && currentCount < safeLimit
     }
 }
 
 /// Represents a single Google Slides–style slide in Studio Canvas Slides mode.
 public struct CanvasSlide: Identifiable, Equatable, Sendable {
     public let id: UUID
+    public var text: String
     public var backdropKind: CanvasMediaKind
     public var embeddedObjects: [CanvasEmbeddedObject]
 
     public init(
         id: UUID = UUID(),
+        text: String = "",
         backdropKind: CanvasMediaKind = .none,
         embeddedObjects: [CanvasEmbeddedObject] = []
     ) {
         self.id = id
+        self.text = text
         self.backdropKind = backdropKind
         self.embeddedObjects = embeddedObjects
     }
@@ -61,10 +68,10 @@ public struct SlideDeckState: Equatable, Sendable {
         slides[selectedIndex]
     }
 
-    /// Appends a new blank slide (capped at `CanvasSecurityLimits.maxObjectsPerFunction`) and selects it.
+    /// Appends a new blank slide (capped at `maxLimit`, default 888) and selects it.
     @discardableResult
-    public mutating func addSlide() -> Bool {
-        guard CanvasSecurityLimits.canInsert(currentCount: slides.count) else {
+    public mutating func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) -> Bool {
+        guard CanvasSecurityLimits.canInsert(currentCount: slides.count, limit: maxLimit) else {
             return false
         }
         slides.append(CanvasSlide())
@@ -86,6 +93,10 @@ public struct SlideDeckState: Equatable, Sendable {
     public mutating func selectSlide(at index: Int) {
         guard slides.indices.contains(index) else { return }
         selectedIndex = index
+    }
+
+    public mutating func updateCurrentText(_ text: String) {
+        slides[selectedIndex].text = text
     }
 
     public mutating func updateCurrentBackdrop(_ kind: CanvasMediaKind) {

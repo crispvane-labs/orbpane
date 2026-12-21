@@ -31,10 +31,10 @@ public struct MainRecorderView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerSection(palette: palette)
+                canvasModeSection(palette: palette)
                 captureModeSection(palette: palette)
                 pipBubbleSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
-                canvasModeSection(palette: palette)
                 resolutionSection(palette: palette)
                 virtualPointerSection(palette: palette)
                 keystrokeHUDSection(palette: palette)

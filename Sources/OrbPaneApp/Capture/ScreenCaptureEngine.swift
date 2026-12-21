@@ -188,6 +188,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private let pipWindowController = PiPBubbleWindowController()
     private let bookmarkStore = OutputFolderBookmarkStore()
     private let regionOverlay = RegionSelectionOverlayController()
+    private let recordingRegionBorderOverlay = RecordingRegionBorderOverlayController()
     private let keystrokeMonitor = DualChannelKeystrokeMonitor()
     private let keystrokeOverlay = KeystrokeHUDOverlayController()
     private var keystrokeHUDState = KeystrokeHUDState()
@@ -510,6 +511,9 @@ public final class ScreenCaptureEngine: ObservableObject {
                 if let pipID = pipWindowController.windowID, win.windowID == pipID {
                     return true
                 }
+                if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID {
+                    return true
+                }
                 return false
             }
 
@@ -540,7 +544,6 @@ public final class ScreenCaptureEngine: ObservableObject {
                     guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                         throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
                     }
-                    filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
                     let displayFrame = appKitFrame(for: display)
                     let sourceRect = CaptureRegionMath.sourceRect(
                         from: settings.customRegion,
@@ -555,6 +558,16 @@ public final class ScreenCaptureEngine: ObservableObject {
                         width: sourceRect.width,
                         height: sourceRect.height
                     )
+                    // Show dotted boundary box around the custom region during live recording (excluded from capture)
+                    recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect)
+                    let refreshedContent = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    let allWindows = refreshedContent?.windows ?? rawWindows
+                    let customExcluded = allWindows.filter { win in
+                        if let pipID = pipWindowController.windowID, win.windowID == pipID { return true }
+                        if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID { return true }
+                        return false
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: customExcluded)
                 }
             }
 
@@ -626,6 +639,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             }
             startTimers()
         } catch {
+            recordingRegionBorderOverlay.hide()
             releaseScopedFolder()
             errorMessage = error.localizedDescription
             statusMessage = "Could not start recording"
@@ -635,6 +649,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     public func stopRecording() async {
         guard isRecording || activeStream != nil else { return }
         stopTimers()
+        recordingRegionBorderOverlay.hide()
         keystrokeMonitor.stop()
         keystrokeOverlay.hide()
         keystrokeHUDState = KeystrokeHUDState()

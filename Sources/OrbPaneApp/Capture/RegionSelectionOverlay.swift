@@ -98,6 +98,57 @@ public final class RegionSelectionOverlayController {
     }
 }
 
+/// Click-through, uncaptured dotted boundary frame displayed during live Custom Region recording
+/// so the user always sees exact recording boundaries without polluting the recorded video.
+@MainActor
+public final class RecordingRegionBorderOverlayController {
+    private var panel: NSPanel?
+
+    public init() {}
+
+    public var windowID: CGWindowID? {
+        guard let num = panel?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
+
+    public func show(globalAppKitRect: CGRect) {
+        hide()
+        let insetFrame = globalAppKitRect.insetBy(dx: -3, dy: -3)
+        let borderPanel = NSPanel(
+            contentRect: insetFrame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        borderPanel.level = .floating
+        borderPanel.isOpaque = false
+        borderPanel.backgroundColor = .clear
+        borderPanel.hasShadow = false
+        borderPanel.ignoresMouseEvents = true
+        borderPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        borderPanel.contentView = NSHostingView(rootView: RecordingRegionBorderView())
+        borderPanel.orderFrontRegardless()
+        self.panel = borderPanel
+    }
+
+    public func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
+private struct RecordingRegionBorderView: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.black, style: StrokeStyle(lineWidth: 5))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+        }
+        .background(Color.clear)
+    }
+}
+
 private struct RegionFrameOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var pipEngine: WebcamPiPEngine
