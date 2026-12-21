@@ -277,12 +277,9 @@ private struct StudioCanvasRootView: View {
                                 .fill(Color.black.opacity(0.9))
                                 .overlay(Circle().stroke(palette.borderColor, lineWidth: 2))
                         } else {
-                            RoundedRectangle(cornerRadius: side * 0.16, style: .continuous)
+                            Rectangle()
                                 .fill(Color.black.opacity(0.9))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: side * 0.16, style: .continuous)
-                                        .stroke(palette.borderColor, lineWidth: 2)
-                                )
+                                .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 2))
                         }
                         Text("PiP Bubble")
                             .font(.system(size: 12, weight: .bold))

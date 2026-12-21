@@ -1,9 +1,76 @@
 import SwiftUI
+import AppKit
 import OrbPaneCore
+
+@MainActor
+public final class ShortcutRecorderState: ObservableObject {
+    public static let shared = ShortcutRecorderState()
+    @Published public var capturingAction: OrbPaneShortcutAction?
+    @Published public var statusMessage: String?
+    private var monitor: Any?
+
+    public var isCapturing: Bool { capturingAction != nil }
+
+    public func beginCapture(for action: OrbPaneShortcutAction, settingsStore: AppSettingsStore) {
+        stopCapture()
+        capturingAction = action
+        statusMessage = "Press a key combination with ⌘, ⇧, ⌥, or ⌃ (press Esc to cancel)…"
+
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let targetAction = self.capturingAction else { return event }
+
+            // Esc cancels recording
+            if event.keyCode == 53 {
+                self.stopCapture()
+                self.statusMessage = "Shortcut capture cancelled."
+                return nil
+            }
+
+            var mods: KeystrokeModifiers = []
+            if event.modifierFlags.contains(.control) { mods.insert(.control) }
+            if event.modifierFlags.contains(.option)  { mods.insert(.option) }
+            if event.modifierFlags.contains(.shift)   { mods.insert(.shift) }
+            if event.modifierFlags.contains(.command) { mods.insert(.command) }
+
+            guard !mods.isEmpty else {
+                self.statusMessage = "Include at least one modifier key (⌘, ⇧, ⌥, or ⌃)."
+                return nil
+            }
+
+            let tokens = KeystrokeFormatter.formatTokens(
+                keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifiers: []
+            )
+            guard let keyLabel = tokens.last, !keyLabel.isEmpty else {
+                return nil
+            }
+
+            let binding = ShortcutBinding(keyCode: event.keyCode, keyLabel: keyLabel, modifiers: mods)
+            let displaced = settingsStore.settings.shortcutMappings.assign(binding, to: targetAction)
+            self.stopCapture()
+            if let displaced {
+                self.statusMessage = "Assigned \(binding.formattedDisplay) to \(targetAction.displayTitle) (unassigned from \(displaced.displayTitle))."
+            } else {
+                self.statusMessage = "Assigned \(binding.formattedDisplay) to \(targetAction.displayTitle)."
+            }
+            return nil
+        }
+    }
+
+    public func stopCapture() {
+        if let m = monitor {
+            NSEvent.removeMonitor(m)
+            monitor = nil
+        }
+        capturingAction = nil
+    }
+}
 
 public struct SettingsWindowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var settingsStore: AppSettingsStore
+    @ObservedObject private var shortcutRecorder = ShortcutRecorderState.shared
     public let onAppearanceChanged: (AppearanceMode) -> Void
     @State private var pendingConsentPrompt: Bool = false
     @State private var draftKeys: [UUID: String] = [:]
@@ -229,6 +296,72 @@ public struct SettingsWindowView: View {
                                 settingsStore.settings.pipBackgroundMode = bg
                             }
                         }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Shortcuts Mapping")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(palette.primaryText)
+                        Spacer()
+                        MonochromeButton("Reset Default Shortcuts", isActive: false) {
+                            shortcutRecorder.stopCapture()
+                            settingsStore.settings.shortcutMappings.resetToDefaults()
+                            shortcutRecorder.statusMessage = "Default shortcuts restored."
+                        }
+                    }
+
+                    Text("Click Record Shortcut on any action, then press a modifier key combo (e.g. ⌘ ⇧ R). Press Esc to cancel.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+
+                    if let msg = shortcutRecorder.statusMessage {
+                        Text(msg)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                    }
+
+                    ForEach(OrbPaneShortcutAction.allCases) { action in
+                        let isRecordingThis = (shortcutRecorder.capturingAction == action)
+                        let currentText = settingsStore.settings.shortcutMappings.binding(for: action)?.formattedDisplay ?? "Unassigned"
+                        HStack(spacing: 10) {
+                            Text(action.displayTitle)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.primaryText)
+                            Spacer()
+                            Text(currentText)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(palette.primaryText)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(palette.borderColor, lineWidth: 1)
+                                )
+                            MonochromeButton(
+                                isRecordingThis ? "Press Keys…" : "Record Shortcut",
+                                isActive: isRecordingThis
+                            ) {
+                                if isRecordingThis {
+                                    shortcutRecorder.stopCapture()
+                                } else {
+                                    shortcutRecorder.beginCapture(for: action, settingsStore: settingsStore)
+                                }
+                            }
+                            if settingsStore.settings.shortcutMappings.binding(for: action) != nil {
+                                MonochromeButton("Clear", isActive: false) {
+                                    shortcutRecorder.stopCapture()
+                                    settingsStore.settings.shortcutMappings.clear(action: action)
+                                    shortcutRecorder.statusMessage = "Cleared shortcut for \(action.displayTitle)."
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.borderColor, lineWidth: 1)
+                        )
                     }
                 }
             }

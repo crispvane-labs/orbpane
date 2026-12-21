@@ -5,6 +5,7 @@ import OrbPaneCore
 @MainActor
 public final class RegionSelectionOverlayController {
     private var panel: NSPanel?
+    private var hiddenWindows: [NSWindow] = []
 
     public init() {}
 
@@ -17,6 +18,14 @@ public final class RegionSelectionOverlayController {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else {
             onCancel()
             return
+        }
+
+        // Auto-hide visible OrbPane main/settings windows so the desktop is unobstructed
+        hiddenWindows = NSApp.windows.filter { win in
+            win.isVisible && !(win is NSPanel)
+        }
+        for win in hiddenWindows {
+            win.orderOut(nil)
         }
 
         let displayFrame = screen.frame
@@ -48,11 +57,11 @@ public final class RegionSelectionOverlayController {
                 guard let overlayPanel else { return }
                 let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: displayFrame)
                 let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: displayFrame.size)
-                self?.dismiss()
+                self?.dismissAndRestoreWindows()
                 onConfirm(normalized)
             },
             onCancel: { [weak self] in
-                self?.dismiss()
+                self?.dismissAndRestoreWindows()
                 onCancel()
             }
         )
@@ -65,6 +74,18 @@ public final class RegionSelectionOverlayController {
     public func dismiss() {
         panel?.orderOut(nil)
         panel = nil
+    }
+
+    private func dismissAndRestoreWindows() {
+        dismiss()
+        let toRestore = hiddenWindows
+        hiddenWindows = []
+        for win in toRestore {
+            win.makeKeyAndOrderFront(nil)
+        }
+        if !toRestore.isEmpty {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

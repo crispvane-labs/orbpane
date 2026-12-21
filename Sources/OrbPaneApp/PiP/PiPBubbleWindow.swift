@@ -108,12 +108,9 @@ private struct PiPBubbleOverlayView: View {
                                 .fill(Color.black.opacity(0.85))
                                 .overlay(Circle().stroke(Color.white, lineWidth: 2))
                         } else {
-                            RoundedRectangle(cornerRadius: geo.size.width * 0.16, style: .continuous)
+                            Rectangle()
                                 .fill(Color.black.opacity(0.85))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: geo.size.width * 0.16, style: .continuous)
-                                        .stroke(Color.white, lineWidth: 2)
-                                )
+                                .overlay(Rectangle().stroke(Color.white, lineWidth: 2))
                         }
                         Text("Camera Starting…")
                             .font(.system(size: 12, weight: .bold))

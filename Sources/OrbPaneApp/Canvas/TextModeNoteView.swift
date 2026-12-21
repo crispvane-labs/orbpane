@@ -285,8 +285,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                 case .circle:
                     path = NSBezierPath(ovalIn: exclusionRect)
                 case .roundedRectangle:
-                    let r = exclusionRect.width * 0.16
-                    path = NSBezierPath(roundedRect: exclusionRect, xRadius: r, yRadius: r)
+                    path = NSBezierPath(rect: exclusionRect)
                 }
                 textContainer.exclusionPaths = [path]
             } else {

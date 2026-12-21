@@ -81,7 +81,7 @@ public enum PiPShape: String, Codable, CaseIterable, Sendable, Identifiable {
     public var displayTitle: String {
         switch self {
         case .circle: return "Circle"
-        case .roundedRectangle: return "Rounded Rectangle"
+        case .roundedRectangle: return "Rectangle"
         }
     }
 }
@@ -151,6 +151,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var captionsEnabled: Bool
     public var captionsConsentGranted: Bool
     public var captionKeySlots: [CaptionAPIKeySlot]
+    public var shortcutMappings: ShortcutMappingTable
 
     public init(
         appearanceMode: AppearanceMode = .auto,
@@ -179,7 +180,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
         captionsEnabled: Bool = false,
         captionsConsentGranted: Bool = false,
-        captionKeySlots: [CaptionAPIKeySlot] = [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)]
+        captionKeySlots: [CaptionAPIKeySlot] = [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)],
+        shortcutMappings: ShortcutMappingTable = ShortcutMappingTable()
     ) {
         self.appearanceMode = appearanceMode
         self.captureMode = captureMode
@@ -210,5 +212,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.captionKeySlots = captionKeySlots.isEmpty
             ? [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)]
             : captionKeySlots
+        self.shortcutMappings = shortcutMappings
     }
 }

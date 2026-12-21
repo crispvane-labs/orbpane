@@ -168,10 +168,7 @@ private final class CameraFrameDelegate: NSObject, AVCaptureVideoDataOutputSampl
         case .circle:
             ctx.fillEllipse(in: rect)
         case .roundedRectangle:
-            let radius = CGFloat(dim) * 0.16
-            let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            ctx.addPath(path)
-            ctx.fillPath()
+            ctx.fill(rect)
         }
 
         guard let maskCG = ctx.makeImage() else { return image }

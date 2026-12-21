@@ -12,13 +12,81 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var aboutWindow: NSWindow?
     private var helpWindows: [HelpTopic: NSWindow] = [:]
     private var appearanceMenuItems: [AppearanceMode: NSMenuItem] = [:]
+    private var localShortcutMonitor: Any?
+    private var globalShortcutMonitor: Any?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         applyAppearance(settingsStore.settings.appearanceMode)
         buildAlphabetizedMenuBar()
+        installShortcutDispatchMonitors()
         showMainWindow()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installShortcutDispatchMonitors() {
+        localShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.handleMappedShortcut(event) == true {
+                return nil
+            }
+            return event
+        }
+        if CGPreflightListenEventAccess() {
+            globalShortcutMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    _ = self?.handleMappedShortcut(event)
+                }
+            }
+        }
+    }
+
+    private func handleMappedShortcut(_ event: NSEvent) -> Bool {
+        guard !ShortcutRecorderState.shared.isCapturing else { return false }
+        var mods: KeystrokeModifiers = []
+        if event.modifierFlags.contains(.control) { mods.insert(.control) }
+        if event.modifierFlags.contains(.option)  { mods.insert(.option) }
+        if event.modifierFlags.contains(.shift)   { mods.insert(.shift) }
+        if event.modifierFlags.contains(.command) { mods.insert(.command) }
+
+        guard let action = settingsStore.settings.shortcutMappings.actionMatching(
+            keyCode: event.keyCode,
+            modifiers: mods
+        ) else {
+            return false
+        }
+
+        switch action {
+        case .startStopRecording:
+            Task { @MainActor in
+                if captureEngine.isRecording {
+                    await captureEngine.stopRecording()
+                } else {
+                    await captureEngine.startRecording(settings: settingsStore.settings)
+                }
+            }
+        case .selectCustomRegion:
+            captureEngine.openRegionSelector(settingsStore: settingsStore)
+        case .togglePiPBubble:
+            settingsStore.settings.pipEnabled.toggle()
+            captureEngine.syncPiPConfig(from: settingsStore.settings)
+            if settingsStore.settings.pipEnabled {
+                Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
+            } else {
+                captureEngine.hidePiPBubble()
+            }
+        case .toggleVirtualPointer:
+            settingsStore.settings.virtualPointerEnabled.toggle()
+            captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+        case .toggleKeystrokeHUD:
+            settingsStore.settings.keystrokeHUDEnabled.toggle()
+            captureEngine.syncKeystrokeHUDEnabled(
+                settingsStore.settings.keystrokeHUDEnabled,
+                fadeSeconds: settingsStore.settings.keystrokeHUDFadeSeconds
+            )
+        case .openStudioCanvas:
+            showStudioCanvasWindow()
+        }
+        return true
     }
 
     /// Passes the macOS "Invisible Window" reopen test when clicking the Dock icon
