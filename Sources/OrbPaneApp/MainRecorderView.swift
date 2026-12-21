@@ -8,6 +8,8 @@ public struct MainRecorderView: View {
     public let onOpenSettings: () -> Void
     public let onAppearanceChanged: (AppearanceMode) -> Void
 
+    private let previewCursorRenderer = VirtualCursorRenderer()
+
     public init(
         settingsStore: AppSettingsStore,
         captureEngine: ScreenCaptureEngine,
@@ -29,6 +31,7 @@ public struct MainRecorderView: View {
                 recordingControlsSection(palette: palette)
                 captureModeSection(palette: palette)
                 resolutionSection(palette: palette)
+                virtualPointerSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
                 canvasModeSection(palette: palette)
                 appearanceQuickSection(palette: palette)
@@ -219,6 +222,91 @@ public struct MainRecorderView: View {
         }
     }
 
+    private func virtualPointerSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Virtual Mouse Pointer (App-Level Only — Never Changes OS Cursor)", palette: palette) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 16) {
+                    // Live rendered vector cursor preview
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(palette.windowBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(palette.borderColor, lineWidth: 1)
+                            )
+                            .frame(width: 96, height: 96)
+
+                        if let cg = previewCursorRenderer.cursorCGImage(
+                            for: VirtualPointerStyle(
+                                scale: min(settingsStore.settings.virtualPointerScale, 2.2),
+                                colorHex: settingsStore.settings.virtualPointerColorHex,
+                                isPressed: false
+                            )
+                        ) {
+                            Image(decorative: cg, scale: 2.0)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 72, height: 72)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            MonochromeButton(
+                                settingsStore.settings.virtualPointerEnabled ? "Virtual Pointer On" : "Virtual Pointer Off",
+                                isActive: settingsStore.settings.virtualPointerEnabled
+                            ) {
+                                settingsStore.settings.virtualPointerEnabled.toggle()
+                                captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                            }
+                            Text(String(format: "Scale: %.1fx | Color: %@", settingsStore.settings.virtualPointerScale, settingsStore.settings.virtualPointerColorHex))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.secondaryText)
+                        }
+
+                        HStack(spacing: 8) {
+                            ForEach(ColorPresets.pointerScales, id: \.self) { presetScale in
+                                MonochromeButton(
+                                    String(format: "%.1fx", presetScale),
+                                    isActive: abs(settingsStore.settings.virtualPointerScale - presetScale) < 0.05
+                                ) {
+                                    settingsStore.settings.virtualPointerScale = presetScale
+                                    captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                                }
+                            }
+                        }
+
+                        Slider(
+                            value: Binding(
+                                get: { settingsStore.settings.virtualPointerScale },
+                                set: { newVal in
+                                    settingsStore.settings.virtualPointerScale = newVal
+                                    captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                                }
+                            ),
+                            in: 1.0...4.0,
+                            step: 0.1
+                        )
+                        .frame(maxWidth: 320)
+                    }
+                }
+
+                // Pointer color presets
+                HStack(spacing: 8) {
+                    ForEach(ColorPresets.virtualPointer) { preset in
+                        MonochromeButton(
+                            preset.name,
+                            isActive: settingsStore.settings.virtualPointerColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                        ) {
+                            settingsStore.settings.virtualPointerColorHex = preset.hex
+                            captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func audioAndOverlaySection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Audio & Overlays", palette: palette) {
             VStack(alignment: .leading, spacing: 10) {
@@ -240,6 +328,7 @@ public struct MainRecorderView: View {
                         isActive: settingsStore.settings.virtualPointerEnabled
                     ) {
                         settingsStore.settings.virtualPointerEnabled.toggle()
+                        captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
                     }
                     MonochromeButton(
                         "2s Keystroke HUD",

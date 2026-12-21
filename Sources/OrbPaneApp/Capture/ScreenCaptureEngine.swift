@@ -24,19 +24,85 @@ public struct CapturableWindowInfo: Identifiable, Hashable, Sendable {
     }
 }
 
+private final class LiveCompositorStateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var virtualPointerEnabled: Bool
+    private var virtualPointerScale: Double
+    private var virtualPointerColorHex: String
+    private var captureGlobalRect: CGRect
+    private var mouseGlobalLocation: CGPoint = .zero
+    private var isMousePressed: Bool = false
+
+    init(
+        virtualPointerEnabled: Bool,
+        virtualPointerScale: Double,
+        virtualPointerColorHex: String,
+        captureGlobalRect: CGRect
+    ) {
+        self.virtualPointerEnabled = virtualPointerEnabled
+        self.virtualPointerScale = virtualPointerScale
+        self.virtualPointerColorHex = virtualPointerColorHex
+        self.captureGlobalRect = captureGlobalRect
+    }
+
+    func updatePointer(location: CGPoint, isPressed: Bool) {
+        lock.lock()
+        mouseGlobalLocation = location
+        isMousePressed = isPressed
+        lock.unlock()
+    }
+
+    func updateStyle(enabled: Bool, scale: Double, colorHex: String) {
+        lock.lock()
+        virtualPointerEnabled = enabled
+        virtualPointerScale = scale
+        virtualPointerColorHex = colorHex
+        lock.unlock()
+    }
+
+    func snapshot() -> CompositorFrameState {
+        lock.lock()
+        let enabled = virtualPointerEnabled
+        let scale = virtualPointerScale
+        let colorHex = virtualPointerColorHex
+        let captureRect = captureGlobalRect
+        let mouseLoc = mouseGlobalLocation
+        let pressed = isMousePressed
+        lock.unlock()
+
+        let normalized = PointerCoordinateMapper.normalizedTopLeftPoint(
+            mouseGlobalLocation: mouseLoc,
+            captureGlobalRect: captureRect
+        )
+        return CompositorFrameState(
+            virtualPointerEnabled: enabled,
+            virtualPointerScale: scale,
+            virtualPointerColorHex: colorHex,
+            normalizedPointerTopLeft: normalized,
+            isMousePressed: pressed
+        )
+    }
+}
+
 private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let writer: MP4RecordingWriter
+    private let stateBox: LiveCompositorStateBox
     private let onError: @Sendable (Error) -> Void
 
-    init(writer: MP4RecordingWriter, onError: @escaping @Sendable (Error) -> Void) {
+    init(
+        writer: MP4RecordingWriter,
+        stateBox: LiveCompositorStateBox,
+        onError: @escaping @Sendable (Error) -> Void
+    ) {
         self.writer = writer
+        self.stateBox = stateBox
         self.onError = onError
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         switch type {
         case .screen:
-            writer.appendVideo(sampleBuffer)
+            writer.appendVideo(sampleBuffer, state: stateBox.snapshot())
         case .audio:
             writer.appendSystemAudio(sampleBuffer)
         case .microphone:
@@ -73,8 +139,10 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeStream: SCStream?
     private var activeBridge: StreamOutputBridge?
     private var activeWriter: MP4RecordingWriter?
+    private var activeStateBox: LiveCompositorStateBox?
     private var activeScopedFolderURL: URL?
-    private var timer: Timer?
+    private var elapsedTimer: Timer?
+    private var pointerPollTimer: Timer?
 
     private let videoQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.sc.video", qos: .userInitiated)
     private let audioQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.sc.audio", qos: .userInitiated)
@@ -87,6 +155,15 @@ public final class ScreenCaptureEngine: ObservableObject {
         let mins = elapsedSeconds / 60
         let secs = elapsedSeconds % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+
+    /// Updates virtual pointer style live even while a recording is actively running.
+    public func syncVirtualPointerStyle(from settings: AppSettings) {
+        activeStateBox?.updateStyle(
+            enabled: settings.virtualPointerEnabled,
+            scale: settings.virtualPointerScale,
+            colorHex: settings.virtualPointerColorHex
+        )
     }
 
     public func refreshSources() async {
@@ -211,11 +288,14 @@ public final class ScreenCaptureEngine: ObservableObject {
             streamConfig.height = exportConfig.resolution.height
             streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(exportConfig.frameRate))
             streamConfig.queueDepth = 5
-            streamConfig.showsCursor = true
+            // Hide OS cursor in captured stream when app-level virtual pointer is active (never touches OS cursor!)
+            streamConfig.showsCursor = !settings.virtualPointerEnabled
             streamConfig.capturesAudio = settings.recordSystemAudio
             streamConfig.captureMicrophone = settings.recordMicrophone
             streamConfig.sampleRate = 48_000
             streamConfig.channelCount = 2
+
+            let captureGlobalRect: CGRect
 
             switch settings.captureMode {
             case .fullScreen:
@@ -223,24 +303,46 @@ public final class ScreenCaptureEngine: ObservableObject {
                     throw RecordingWriterError.failedToStartWriting("No display selected.")
                 }
                 filter = SCContentFilter(display: display, excludingWindows: [])
+                captureGlobalRect = appKitFrame(for: display)
 
             case .appWindow:
                 guard let window = rawWindows.first(where: { $0.windowID == selectedWindowID }) ?? rawWindows.first else {
                     throw RecordingWriterError.failedToStartWriting("No application window selected. Click Refresh Sources.")
                 }
                 filter = SCContentFilter(desktopIndependentWindow: window)
+                captureGlobalRect = appKitFrame(forQuartzRect: window.frame)
 
             case .customRegion:
                 guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                     throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
                 }
                 filter = SCContentFilter(display: display, excludingWindows: [])
-                let displaySize = CGSize(width: display.width, height: display.height)
-                streamConfig.sourceRect = CaptureRegionMath.sourceRect(
+                let displayFrame = appKitFrame(for: display)
+                let sourceRect = CaptureRegionMath.sourceRect(
                     from: settings.customRegion,
-                    displaySize: displaySize
+                    displaySize: displayFrame.size
+                )
+                streamConfig.sourceRect = sourceRect
+                // Convert display-local top-left sourceRect back to AppKit global bottom-left rect
+                let appKitY = displayFrame.origin.y + (displayFrame.height - sourceRect.origin.y - sourceRect.height)
+                captureGlobalRect = CGRect(
+                    x: displayFrame.origin.x + sourceRect.origin.x,
+                    y: appKitY,
+                    width: sourceRect.width,
+                    height: sourceRect.height
                 )
             }
+
+            let stateBox = LiveCompositorStateBox(
+                virtualPointerEnabled: settings.virtualPointerEnabled,
+                virtualPointerScale: settings.virtualPointerScale,
+                virtualPointerColorHex: settings.virtualPointerColorHex,
+                captureGlobalRect: captureGlobalRect
+            )
+            stateBox.updatePointer(
+                location: NSEvent.mouseLocation,
+                isPressed: NSEvent.pressedMouseButtons != 0
+            )
 
             let writer = try MP4RecordingWriter(
                 outputURL: outputURL,
@@ -249,7 +351,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 includeMicrophone: settings.recordMicrophone
             )
 
-            let bridge = StreamOutputBridge(writer: writer) { [weak self] streamError in
+            let bridge = StreamOutputBridge(writer: writer, stateBox: stateBox) { [weak self] streamError in
                 Task { @MainActor [weak self] in
                     self?.errorMessage = "Capture stopped: \(streamError.localizedDescription)"
                     await self?.stopRecording()
@@ -268,12 +370,13 @@ public final class ScreenCaptureEngine: ObservableObject {
             try await stream.startCapture()
 
             self.activeWriter = writer
+            self.activeStateBox = stateBox
             self.activeBridge = bridge
             self.activeStream = stream
             self.isRecording = true
             self.elapsedSeconds = 0
             self.statusMessage = "Recording \(settings.captureMode.displayTitle) at \(settings.youtubeResolution.displayTitle)…"
-            startElapsedTimer()
+            startTimers()
         } catch {
             releaseScopedFolder()
             errorMessage = error.localizedDescription
@@ -283,7 +386,7 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     public func stopRecording() async {
         guard isRecording || activeStream != nil else { return }
-        stopElapsedTimer()
+        stopTimers()
         isRecording = false
         statusMessage = "Finalizing YouTube MP4…"
 
@@ -292,6 +395,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
         activeStream = nil
         activeBridge = nil
+        activeStateBox = nil
 
         if let writer = activeWriter {
             activeWriter = nil
@@ -332,18 +436,44 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
     }
 
-    private func startElapsedTimer() {
-        stopElapsedTimer()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+    private func appKitFrame(for display: SCDisplay) -> CGRect {
+        for screen in NSScreen.screens {
+            if let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+               CGDirectDisplayID(screenID.uint32Value) == display.displayID {
+                return screen.frame
+            }
+        }
+        return NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: display.width, height: display.height)
+    }
+
+    private func appKitFrame(forQuartzRect quartzRect: CGRect) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
+        let appKitY = primaryHeight - quartzRect.origin.y - quartzRect.height
+        return CGRect(x: quartzRect.origin.x, y: appKitY, width: quartzRect.width, height: quartzRect.height)
+    }
+
+    private func startTimers() {
+        stopTimers()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.elapsedSeconds += 1
             }
         }
+        pointerPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.activeStateBox?.updatePointer(
+                    location: NSEvent.mouseLocation,
+                    isPressed: NSEvent.pressedMouseButtons != 0
+                )
+            }
+        }
     }
 
-    private func stopElapsedTimer() {
-        timer?.invalidate()
-        timer = nil
+    private func stopTimers() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        pointerPollTimer?.invalidate()
+        pointerPollTimer = nil
     }
 
     private func releaseScopedFolder() {

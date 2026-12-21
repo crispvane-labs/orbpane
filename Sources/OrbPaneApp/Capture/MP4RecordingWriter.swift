@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreMedia
+import CoreVideo
 import OrbPaneCore
 
 public enum RecordingWriterError: LocalizedError {
@@ -28,6 +29,8 @@ public final class MP4RecordingWriter: @unchecked Sendable {
     private let outputURL: URL
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
+    private let pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor
+    private let compositor: FrameCompositor
     private let systemAudioInput: AVAssetWriterInput?
     private let micAudioInput: AVAssetWriterInput?
 
@@ -64,6 +67,24 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
         writer.add(vInput)
         self.videoInput = vInput
+
+        let poolAttributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: configuration.resolution.width,
+            kCVPixelBufferHeightKey as String: configuration.resolution.height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        self.pixelBufferAdaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: vInput,
+            sourcePixelBufferAttributes: poolAttributes
+        )
+        self.compositor = FrameCompositor(
+            targetSize: CGSize(
+                width: configuration.resolution.width,
+                height: configuration.resolution.height
+            )
+        )
 
         if includeSystemAudio {
             let sAudio = AVAssetWriterInput(
@@ -102,7 +123,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
     }
 
-    public func appendVideo(_ sampleBuffer: CMSampleBuffer) {
+    public func appendVideo(_ sampleBuffer: CMSampleBuffer, state: CompositorFrameState) {
         guard CMSampleBufferIsValid(sampleBuffer),
               CMSampleBufferDataIsReady(sampleBuffer),
               CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
@@ -112,15 +133,27 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         let box = UncheckedSampleBuffer(value: sampleBuffer)
         queue.async { [weak self] in
             guard let self, !self.isFinished, self.writer.status == .writing else { return }
+            guard let sourcePixelBuffer = CMSampleBufferGetImageBuffer(box.value) else { return }
             let pts = CMSampleBufferGetPresentationTimeStamp(box.value)
+
             if !self.sessionStarted {
                 self.writer.startSession(atSourceTime: pts)
                 self.sessionStarted = true
             }
-            if self.videoInput.isReadyForMoreMediaData {
-                if self.videoInput.append(box.value) {
+
+            guard self.videoInput.isReadyForMoreMediaData else { return }
+
+            if let pool = self.pixelBufferAdaptor.pixelBufferPool,
+               let composited = self.compositor.render(
+                   sourcePixelBuffer: sourcePixelBuffer,
+                   into: pool,
+                   state: state
+               ) {
+                if self.pixelBufferAdaptor.append(composited, withPresentationTime: pts) {
                     self.videoFrameCount += 1
                 }
+            } else if self.videoInput.append(box.value) {
+                self.videoFrameCount += 1
             }
         }
     }
