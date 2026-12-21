@@ -521,7 +521,7 @@ public struct MainRecorderView: View {
                     MonochromeButton("Open Studio Canvas", isActive: false, action: onOpenStudioCanvas)
                 }
 
-                Text("Open Studio Canvas to switch between Text Mode (scrollable auto-scaling rich note behind the pinned PiP bubble) and Media Backdrop (insert images or playable videos behind the PiP bubble).")
+                Text("Open Studio Canvas to switch between Text Mode (scrollable auto-scaling rich note behind the pinned PiP bubble) and Slides (Google Slides–style slide deck with images, playable videos, and YouTube embeds behind the PiP bubble).")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.secondaryText)
             }

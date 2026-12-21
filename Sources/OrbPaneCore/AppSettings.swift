@@ -113,7 +113,7 @@ public enum CanvasMode: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .screenCapture: return "Screen Capture"
         case .textMode: return "Text Mode"
-        case .mediaBackdrop: return "Media Backdrop"
+        case .mediaBackdrop: return "Slides"
         }
     }
 }

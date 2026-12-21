@@ -46,4 +46,35 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertFalse(CanvasSecurityLimits.canInsert(currentCount: 89))
         XCTAssertFalse(CanvasSecurityLimits.canInsert(currentCount: -1))
     }
+
+    func testSlideDeckAddDeleteSelectAnd88SlideSecurityCap() {
+        var deck = SlideDeckState()
+        XCTAssertEqual(deck.slides.count, 1)
+        XCTAssertEqual(deck.selectedIndex, 0)
+
+        XCTAssertTrue(deck.addSlide())
+        XCTAssertEqual(deck.slides.count, 2)
+        XCTAssertEqual(deck.selectedIndex, 1)
+
+        deck.selectSlide(at: 0)
+        XCTAssertEqual(deck.selectedIndex, 0)
+
+        deck.deleteCurrentSlide()
+        XCTAssertEqual(deck.slides.count, 1)
+        XCTAssertEqual(deck.selectedIndex, 0)
+
+        // Deleting the last remaining slide resets it to a blank Slide 1
+        deck.updateCurrentBackdrop(.image(URL(fileURLWithPath: "/tmp/a.png")))
+        deck.deleteCurrentSlide()
+        XCTAssertEqual(deck.slides.count, 1)
+        XCTAssertEqual(deck.currentSlide.backdropKind, .none)
+
+        // Adding up to 88 slides succeeds; 89th is blocked by cybersecurity cap
+        for _ in 1..<CanvasSecurityLimits.maxObjectsPerFunction {
+            XCTAssertTrue(deck.addSlide())
+        }
+        XCTAssertEqual(deck.slides.count, 88)
+        XCTAssertFalse(deck.addSlide())
+        XCTAssertEqual(deck.slides.count, 88)
+    }
 }

@@ -21,11 +21,79 @@ public enum CanvasMediaKind: Equatable, Sendable {
 
 public enum CanvasSecurityLimits {
     /// Cybersecurity cap: maximum number of inserted objects allowed per function
-    /// (Insert Media Backdrop, Insert Image, Insert Video, Insert Embedded YouTube).
+    /// (Slides / Media Backdrop, Insert Image, Insert Video, Insert Embedded YouTube).
     public static let maxObjectsPerFunction: Int = 88
 
     public static func canInsert(currentCount: Int) -> Bool {
         currentCount >= 0 && currentCount < maxObjectsPerFunction
+    }
+}
+
+/// Represents a single Google Slides–style slide in Studio Canvas Slides mode.
+public struct CanvasSlide: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var backdropKind: CanvasMediaKind
+    public var embeddedObjects: [CanvasEmbeddedObject]
+
+    public init(
+        id: UUID = UUID(),
+        backdropKind: CanvasMediaKind = .none,
+        embeddedObjects: [CanvasEmbeddedObject] = []
+    ) {
+        self.id = id
+        self.backdropKind = backdropKind
+        self.embeddedObjects = embeddedObjects
+    }
+}
+
+/// Pure, unit-testable state machine for Google Slides–style slide management.
+public struct SlideDeckState: Equatable, Sendable {
+    public private(set) var slides: [CanvasSlide]
+    public private(set) var selectedIndex: Int
+
+    public init(slides: [CanvasSlide] = [CanvasSlide()], selectedIndex: Int = 0) {
+        let safeSlides = slides.isEmpty ? [CanvasSlide()] : slides
+        self.slides = safeSlides
+        self.selectedIndex = min(max(0, selectedIndex), safeSlides.count - 1)
+    }
+
+    public var currentSlide: CanvasSlide {
+        slides[selectedIndex]
+    }
+
+    /// Appends a new blank slide (capped at `CanvasSecurityLimits.maxObjectsPerFunction`) and selects it.
+    @discardableResult
+    public mutating func addSlide() -> Bool {
+        guard CanvasSecurityLimits.canInsert(currentCount: slides.count) else {
+            return false
+        }
+        slides.append(CanvasSlide())
+        selectedIndex = slides.count - 1
+        return true
+    }
+
+    /// Deletes the currently selected slide. If only one slide exists, resets it to a blank Slide 1.
+    public mutating func deleteCurrentSlide() {
+        if slides.count <= 1 {
+            slides = [CanvasSlide()]
+            selectedIndex = 0
+            return
+        }
+        slides.remove(at: selectedIndex)
+        selectedIndex = min(selectedIndex, slides.count - 1)
+    }
+
+    public mutating func selectSlide(at index: Int) {
+        guard slides.indices.contains(index) else { return }
+        selectedIndex = index
+    }
+
+    public mutating func updateCurrentBackdrop(_ kind: CanvasMediaKind) {
+        slides[selectedIndex].backdropKind = kind
+    }
+
+    public mutating func updateCurrentEmbeddedObjects(_ objects: [CanvasEmbeddedObject]) {
+        slides[selectedIndex].embeddedObjects = objects
     }
 }
 

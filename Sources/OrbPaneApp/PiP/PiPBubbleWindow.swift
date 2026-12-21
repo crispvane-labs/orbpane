@@ -8,6 +8,12 @@ private final class DraggablePiPPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Ensures the very first click-and-drag on an inactive floating PiP panel immediately
+/// delivers mouse events to SwiftUI gestures instead of requiring a second click.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Live floating, draggable, resizable Picture-in-Picture webcam bubble window for
 /// Full Screen and App Window modes. Can be dragged freely across the current screen
 /// or any other connected display, and is excluded from raw SCStream capture so UI
@@ -102,7 +108,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
                 self?.hide()
             }
         )
-        newPanel.contentView = NSHostingView(rootView: rootView)
+        newPanel.contentView = FirstMouseHostingView(rootView: rootView)
         newPanel.orderFrontRegardless()
         self.panel = newPanel
     }
