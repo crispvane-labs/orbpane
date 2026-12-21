@@ -905,6 +905,8 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
         config.allowsAirPlayForMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.uiDelegate = context.coordinator
+        webView.navigationDelegate = context.coordinator
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         loadEmbed(in: webView, coordinator: context.coordinator)
         return webView
@@ -946,7 +948,42 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
         webView.loadHTMLString(html, baseURL: URL(string: origin))
     }
 
-    final class Coordinator {
+    @MainActor
+    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
         var loadedVideoID: String = ""
+
+        /// Opens target="_blank" / window.open() clicks (such as YouTube's bottom-right "YouTube" button)
+        /// in the user's external default browser.
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" {
+                NSWorkspace.shared.open(url)
+            }
+            return nil
+        }
+
+        /// Opens activated external HTTP(S) links in the user's external default browser
+        /// without replacing the embedded YouTube player frame.
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+        ) {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
     }
 }
