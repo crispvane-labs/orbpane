@@ -204,7 +204,12 @@ public struct MainRecorderView: View {
                                 .foregroundStyle(palette.primaryText)
 
                             let selectedLabel = captureEngine.windows.first(where: { $0.id == captureEngine.selectedWindowID })?.displayLabel ?? "Select App Window"
-                            MonochromeButton("\(selectedLabel) ⌄", isActive: showWindowPickerPopover) {
+                            MonochromeButton(
+                                "\(selectedLabel) ⌄",
+                                isActive: showWindowPickerPopover,
+                                maxWidth: 480,
+                                alignment: .leading
+                            ) {
                                 windowSearchQuery = ""
                                 showWindowPickerPopover.toggle()
                             }
@@ -586,7 +591,12 @@ public struct MainRecorderView: View {
                     } else {
                         ForEach(filtered) { win in
                             let isSelected = (captureEngine.selectedWindowID == win.id)
-                            MonochromeButton(win.displayLabel, isActive: isSelected) {
+                            MonochromeButton(
+                                win.displayLabel,
+                                isActive: isSelected,
+                                maxWidth: .infinity,
+                                alignment: .leading
+                            ) {
                                 captureEngine.selectedWindowID = win.id
                                 showWindowPickerPopover = false
                             }
@@ -594,11 +604,12 @@ public struct MainRecorderView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 4)
             }
-            .frame(maxHeight: 260)
+            .frame(maxHeight: 300)
         }
         .padding(12)
-        .frame(width: 440)
+        .frame(width: 540)
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
     }

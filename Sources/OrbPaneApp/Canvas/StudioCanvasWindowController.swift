@@ -690,12 +690,12 @@ private struct StudioCanvasRootView: View {
                     onSelectShape(.diamond)
                     isPresented.wrappedValue = false
                 }
-                MonochromeButton("Insert Textbox", isActive: false, minWidth: 150) {
-                    onInsertTextbox()
-                    isPresented.wrappedValue = false
-                }
                 MonochromeButton("Rectangle", isActive: false, minWidth: 150) {
                     onSelectShape(.rectangle)
+                    isPresented.wrappedValue = false
+                }
+                MonochromeButton("Textbox", isActive: false, minWidth: 150) {
+                    onInsertTextbox()
                     isPresented.wrappedValue = false
                 }
                 MonochromeButton("Triangle", isActive: false, minWidth: 150) {

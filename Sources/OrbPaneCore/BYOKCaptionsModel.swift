@@ -34,6 +34,36 @@ public enum CaptionProviderKind: String, Codable, CaseIterable, Sendable, Identi
         case .customOpenAICompatible: return "https://api.example.com/v1/audio/transcriptions"
         }
     }
+
+    /// Automatically infers the caption provider from the API key prefix or user label
+    /// when the Provider dropdown is hidden.
+    public static func infer(
+        fromAPIKey rawKey: String,
+        label: String = "",
+        fallback: CaptionProviderKind = .gemini
+    ) -> CaptionProviderKind {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.hasPrefix("AIza") {
+            return .gemini
+        }
+        if key.hasPrefix("gsk_") {
+            return .groqWhisper
+        }
+        if key.hasPrefix("sk-") {
+            return .openAI
+        }
+        let lowerLabel = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowerLabel.contains("gemini") || lowerLabel.contains("google") {
+            return .gemini
+        }
+        if lowerLabel.contains("groq") {
+            return .groqWhisper
+        }
+        if lowerLabel.contains("openai") || lowerLabel.contains("whisper") {
+            return .openAI
+        }
+        return fallback
+    }
 }
 
 /// Non-secret metadata for a BYOK API key slot. The actual secret API key is NEVER
@@ -42,6 +72,7 @@ public struct CaptionAPIKeySlot: Codable, Equatable, Identifiable, Sendable {
     public static let defaultPrimaryID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
 
     public let id: UUID
+    public var label: String
     public var provider: CaptionProviderKind
     public var customEndpointURL: String
     public var modelName: String
@@ -49,16 +80,37 @@ public struct CaptionAPIKeySlot: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID = UUID(),
+        label: String = "",
         provider: CaptionProviderKind = .groqWhisper,
         customEndpointURL: String = "",
         modelName: String = "",
         isEnabled: Bool = true
     ) {
         self.id = id
+        self.label = label
         self.provider = provider
         self.customEndpointURL = customEndpointURL
         self.modelName = modelName.isEmpty ? provider.defaultModel : modelName
         self.isEnabled = isEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case label
+        case provider
+        case customEndpointURL
+        case modelName
+        case isEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+        self.provider = try container.decodeIfPresent(CaptionProviderKind.self, forKey: .provider) ?? .gemini
+        self.customEndpointURL = try container.decodeIfPresent(String.self, forKey: .customEndpointURL) ?? ""
+        self.modelName = try container.decodeIfPresent(String.self, forKey: .modelName) ?? self.provider.defaultModel
+        self.isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     }
 
     public var resolvedEndpointURL: String {

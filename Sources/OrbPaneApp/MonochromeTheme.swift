@@ -47,11 +47,21 @@ public struct MonochromeTickButtonStyle: ButtonStyle {
     public let title: String
     public let isActive: Bool
     public let minWidth: CGFloat?
+    public let maxWidth: CGFloat?
+    public let alignment: Alignment
 
-    public init(title: String, isActive: Bool = false, minWidth: CGFloat? = nil) {
+    public init(
+        title: String,
+        isActive: Bool = false,
+        minWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        alignment: Alignment = .center
+    ) {
         self.title = title
         self.isActive = isActive
         self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.alignment = alignment
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -67,23 +77,35 @@ public struct MonochromeTickButtonStyle: ButtonStyle {
         let bgColor = isSelected ? palette.windowBackground : palette.buttonBackground
         let fgColor = isSelected ? palette.primaryText : palette.buttonForeground
 
-        Text(displayTitle)
-            .font(.system(size: 13, weight: .semibold))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(fgColor)
-            .padding(.horizontal, 12)
-            .frame(minWidth: minWidth, minHeight: 34, maxHeight: 34)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(bgColor)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(palette.borderColor, lineWidth: isSelected ? 1.75 : 1.0)
-            )
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        Group {
+            if let maxWidth {
+                Text(displayTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(fgColor)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 34, maxHeight: 34, alignment: alignment)
+            } else {
+                Text(displayTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(fgColor)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: minWidth, minHeight: 34, maxHeight: 34, alignment: alignment)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(bgColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(palette.borderColor, lineWidth: isSelected ? 1.75 : 1.0)
+        )
+        .opacity(configuration.isPressed ? 0.85 : 1.0)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -91,17 +113,23 @@ public struct MonochromeButton: View {
     public let title: String
     public let isActive: Bool
     public let minWidth: CGFloat?
+    public let maxWidth: CGFloat?
+    public let alignment: Alignment
     public let action: () -> Void
 
     public init(
         _ title: String,
         isActive: Bool = false,
         minWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        alignment: Alignment = .center,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.isActive = isActive
         self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.alignment = alignment
         self.action = action
     }
 
@@ -109,7 +137,15 @@ public struct MonochromeButton: View {
         Button(action: action) {
             EmptyView()
         }
-        .buttonStyle(MonochromeTickButtonStyle(title: title, isActive: isActive, minWidth: minWidth))
+        .buttonStyle(
+            MonochromeTickButtonStyle(
+                title: title,
+                isActive: isActive,
+                minWidth: minWidth,
+                maxWidth: maxWidth,
+                alignment: alignment
+            )
+        )
         .accessibilityLabel(ButtonTitleFormatter.format(title, isActiveOrPressed: isActive))
     }
 }

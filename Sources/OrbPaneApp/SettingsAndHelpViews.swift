@@ -89,9 +89,14 @@ public struct SettingsWindowView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("OrbPane Settings")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(palette.primaryText)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("OrbPane Settings")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    Text("All settings auto-save immediately.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Switch Light/Dark modes")
@@ -241,33 +246,41 @@ public struct SettingsWindowView: View {
                                 }
                             }
 
-                            Picker("Provider:", selection: Binding(
-                                get: { settingsStore.settings.captionKeySlots[idx].provider },
-                                set: { newProvider in
-                                    settingsStore.settings.captionKeySlots[idx].provider = newProvider
-                                    settingsStore.settings.captionKeySlots[idx].modelName = newProvider.defaultModel
-                                }
-                            )) {
-                                ForEach(CaptionProviderKind.allCases) { kind in
-                                    Text(kind.displayTitle).tag(kind)
-                                }
-                            }
-                            .pickerStyle(.menu)
-
-                            if slot.provider == .customOpenAICompatible {
-                                TextField("HTTPS Endpoint URL (e.g. https://.../v1/audio/transcriptions)", text: Binding(
-                                    get: { settingsStore.settings.captionKeySlots[idx].customEndpointURL },
-                                    set: { settingsStore.settings.captionKeySlots[idx].customEndpointURL = $0 }
+                            HStack(spacing: 8) {
+                                TextField("API key label (e.g. Gemini Free)", text: Binding(
+                                    get: { settingsStore.settings.captionKeySlots[idx].label },
+                                    set: { newLabel in
+                                        settingsStore.settings.captionKeySlots[idx].label = newLabel
+                                        let currentKey = draftKeys[slot.id] ?? KeychainKeyStore.shared.readKey(for: slot.id) ?? ""
+                                        let inferred = CaptionProviderKind.infer(
+                                            fromAPIKey: currentKey,
+                                            label: newLabel,
+                                            fallback: settingsStore.settings.captionKeySlots[idx].provider
+                                        )
+                                        if settingsStore.settings.captionKeySlots[idx].provider != inferred {
+                                            settingsStore.settings.captionKeySlots[idx].provider = inferred
+                                            settingsStore.settings.captionKeySlots[idx].modelName = inferred.defaultModel
+                                        }
+                                    }
                                 ))
                                 .textFieldStyle(.roundedBorder)
-                            }
+                                .frame(minWidth: 150, maxWidth: 220)
 
-                            HStack(spacing: 8) {
                                 SecureField("Paste API key (stored in macOS Keychain)", text: Binding(
                                     get: { draftKeys[slot.id] ?? KeychainKeyStore.shared.readKey(for: slot.id) ?? "" },
                                     set: { newVal in
                                         draftKeys[slot.id] = newVal
                                         KeychainKeyStore.shared.saveKey(newVal, for: slot.id)
+                                        let currentLabel = settingsStore.settings.captionKeySlots[idx].label
+                                        let inferred = CaptionProviderKind.infer(
+                                            fromAPIKey: newVal,
+                                            label: currentLabel,
+                                            fallback: settingsStore.settings.captionKeySlots[idx].provider
+                                        )
+                                        if settingsStore.settings.captionKeySlots[idx].provider != inferred {
+                                            settingsStore.settings.captionKeySlots[idx].provider = inferred
+                                            settingsStore.settings.captionKeySlots[idx].modelName = inferred.defaultModel
+                                        }
                                     }
                                 ))
                                 .textFieldStyle(.roundedBorder)

@@ -150,4 +150,32 @@ final class Feature8MediaBackdropTests: XCTestCase {
             ]
         )
     }
+
+    func testCaptionAPIKeySlotLabelPersistenceAndProviderInference() throws {
+        XCTAssertEqual(CaptionProviderKind.infer(fromAPIKey: "AIzaSyTestKey123"), .gemini)
+        XCTAssertEqual(CaptionProviderKind.infer(fromAPIKey: "gsk_testGroqKey123"), .groqWhisper)
+        XCTAssertEqual(CaptionProviderKind.infer(fromAPIKey: "sk-testOpenAIKey123"), .openAI)
+        XCTAssertEqual(CaptionProviderKind.infer(fromAPIKey: "", label: "My Groq Backup", fallback: .gemini), .groqWhisper)
+        XCTAssertEqual(CaptionProviderKind.infer(fromAPIKey: "", label: "Work Gemini", fallback: .groqWhisper), .gemini)
+
+        // Backwards-compatible decode when legacy JSON has no "label" field
+        let legacyJSON = """
+        {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "provider": "gemini",
+            "customEndpointURL": "",
+            "modelName": "gemini-3.5-flash-lite",
+            "isEnabled": true
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(CaptionAPIKeySlot.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.label, "")
+        XCTAssertEqual(decodedLegacy.provider, .gemini)
+
+        // Round-trip with custom user label
+        let labeled = CaptionAPIKeySlot(label: "Personal Gemini Free", provider: .gemini)
+        let encoded = try JSONEncoder().encode(labeled)
+        let decodedLabeled = try JSONDecoder().decode(CaptionAPIKeySlot.self, from: encoded)
+        XCTAssertEqual(decodedLabeled.label, "Personal Gemini Free")
+    }
 }
