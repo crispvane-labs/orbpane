@@ -16,6 +16,8 @@ public final class MediaBackdropController: ObservableObject {
     }
     @Published public private(set) var currentSeconds: Double = 0
     @Published public private(set) var durationSeconds: Double = 0
+    @Published public private(set) var insertedBackdropCount: Int = 0
+    @Published public var limitNotice: String?
     @Published public private(set) var statusMessage: String = "Insert an image or video to display behind the PiP webcam bubble."
 
     public private(set) var player: AVPlayer?
@@ -25,7 +27,18 @@ public final class MediaBackdropController: ObservableObject {
 
     public init() {}
 
+    private func canInsertAnotherBackdrop() -> Bool {
+        guard CanvasSecurityLimits.canInsert(currentCount: insertedBackdropCount) else {
+            let msg = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) media backdrops allowed."
+            limitNotice = msg
+            statusMessage = msg
+            return false
+        }
+        return true
+    }
+
     public func insertAnyBackdropMediaFromPanel() {
+        guard canInsertAnotherBackdrop() else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose Media Backdrop (Image or Video)"
         panel.allowedContentTypes = [.image, .movie, .video, .audiovisualContent]
@@ -38,6 +51,7 @@ public final class MediaBackdropController: ObservableObject {
     }
 
     public func insertImageFromPanel() {
+        guard canInsertAnotherBackdrop() else { return }
         let panel = NSOpenPanel()
         panel.title = "Insert Canvas Backdrop Image"
         panel.allowedContentTypes = [.image]
@@ -50,6 +64,7 @@ public final class MediaBackdropController: ObservableObject {
     }
 
     public func insertVideoFromPanel() {
+        guard canInsertAnotherBackdrop() else { return }
         let panel = NSOpenPanel()
         panel.title = "Insert Canvas Backdrop Video"
         panel.allowedContentTypes = [.movie, .video, .audiovisualContent]
@@ -62,7 +77,8 @@ public final class MediaBackdropController: ObservableObject {
     }
 
     public func loadMedia(url: URL, forceVideo: Bool = false) {
-        clearMedia()
+        guard canInsertAnotherBackdrop() else { return }
+        clearMedia(resetCount: false)
         if url.startAccessingSecurityScopedResource() {
             activeSecurityScopedURL = url
         }
@@ -75,6 +91,8 @@ public final class MediaBackdropController: ObservableObject {
             }
             self.loadedImage = img
             self.mediaKind = .image(imgURL)
+            self.insertedBackdropCount += 1
+            self.limitNotice = nil
             self.statusMessage = "Image loaded: \(imgURL.lastPathComponent)"
 
         case .video(let vidURL):
@@ -83,6 +101,8 @@ public final class MediaBackdropController: ObservableObject {
             avPlayer.isMuted = isMuted
             self.player = avPlayer
             self.mediaKind = .video(vidURL)
+            self.insertedBackdropCount += 1
+            self.limitNotice = nil
             self.isPlaying = false
             self.currentSeconds = 0
             self.durationSeconds = 0
@@ -160,7 +180,7 @@ public final class MediaBackdropController: ObservableObject {
         currentSeconds = clamped
     }
 
-    public func clearMedia() {
+    public func clearMedia(resetCount: Bool = true) {
         if let token = timeObserverToken, let player {
             player.removeTimeObserver(token)
         }
@@ -178,6 +198,10 @@ public final class MediaBackdropController: ObservableObject {
         isPlaying = false
         currentSeconds = 0
         durationSeconds = 0
+        if resetCount {
+            insertedBackdropCount = 0
+            limitNotice = nil
+        }
         statusMessage = "Insert an image or video to display behind the PiP webcam bubble."
     }
 }

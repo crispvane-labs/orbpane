@@ -19,6 +19,16 @@ public enum CanvasMediaKind: Equatable, Sendable {
     }
 }
 
+public enum CanvasSecurityLimits {
+    /// Cybersecurity cap: maximum number of inserted objects allowed per function
+    /// (Insert Media Backdrop, Insert Image, Insert Video, Insert Embedded YouTube).
+    public static let maxObjectsPerFunction: Int = 88
+
+    public static func canInsert(currentCount: Int) -> Bool {
+        currentCount >= 0 && currentCount < maxObjectsPerFunction
+    }
+}
+
 public enum CanvasMediaValidator {
     public static let supportedImageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "heic", "heif", "webp", "tiff", "tif", "gif", "bmp", "svg", "avif"

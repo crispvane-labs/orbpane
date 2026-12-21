@@ -37,4 +37,13 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(CanvasMediaValidator.formatTime(.nan), "00:00")
         XCTAssertEqual(CanvasMediaValidator.formatTime(.infinity), "00:00")
     }
+
+    func testCanvasSecurityLimitCapsAt88ObjectsPerFunction() {
+        XCTAssertEqual(CanvasSecurityLimits.maxObjectsPerFunction, 88)
+        XCTAssertTrue(CanvasSecurityLimits.canInsert(currentCount: 0))
+        XCTAssertTrue(CanvasSecurityLimits.canInsert(currentCount: 87))
+        XCTAssertFalse(CanvasSecurityLimits.canInsert(currentCount: 88))
+        XCTAssertFalse(CanvasSecurityLimits.canInsert(currentCount: 89))
+        XCTAssertFalse(CanvasSecurityLimits.canInsert(currentCount: -1))
+    }
 }

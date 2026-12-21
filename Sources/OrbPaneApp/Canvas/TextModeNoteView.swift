@@ -12,10 +12,23 @@ public final class NoteCanvasController: ObservableObject {
     @Published public var hasTextContent: Bool = false
     @Published public var scrollOffsetY: CGFloat = 0
     @Published public var embeddedObjects: [CanvasEmbeddedObject] = []
+    @Published public var limitNotice: String?
 
     /// True when at least one character has been typed or at least one image, video, or YouTube embed exists.
     public var hasAnyNoteContent: Bool {
         hasTextContent || !embeddedObjects.isEmpty
+    }
+
+    public var embeddedImageCount: Int {
+        embeddedObjects.filter { if case .image = $0.kind { return true }; return false }.count
+    }
+
+    public var embeddedVideoCount: Int {
+        embeddedObjects.filter { if case .video = $0.kind { return true }; return false }.count
+    }
+
+    public var embeddedYouTubeCount: Int {
+        embeddedObjects.filter { if case .youtube = $0.kind { return true }; return false }.count
     }
 
     /// High-resolution Lanczos-upscaled NSImages cached by object ID
@@ -40,6 +53,10 @@ public final class NoteCanvasController: ObservableObject {
     }
 
     public func insertImageFromPanel() {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedImageCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded images allowed."
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = "Insert Draggable High-Res Image"
         panel.allowedContentTypes = [.image]
@@ -48,6 +65,10 @@ public final class NoteCanvasController: ObservableObject {
         panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedImageCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded images allowed."
+            return
+        }
         let didAccess = url.startAccessingSecurityScopedResource()
         guard let rawImg = NSImage(contentsOf: url) else {
             if didAccess { url.stopAccessingSecurityScopedResource() }
@@ -69,10 +90,15 @@ public final class NoteCanvasController: ObservableObject {
         if didAccess { securityScopedURLs[obj.id] = url }
         highResImages[obj.id] = upscaled
         embeddedObjects.append(obj)
+        limitNotice = nil
         refreshExclusionAndFont?()
     }
 
     public func insertVideoFromPanel() {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedVideoCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded videos allowed."
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = "Insert Draggable Embedded Video"
         panel.allowedContentTypes = [.movie, .video, .audiovisualContent]
@@ -81,6 +107,10 @@ public final class NoteCanvasController: ObservableObject {
         panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedVideoCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded videos allowed."
+            return
+        }
         let didAccess = url.startAccessingSecurityScopedResource()
 
         let player = AVPlayer(url: url)
@@ -94,10 +124,15 @@ public final class NoteCanvasController: ObservableObject {
         if didAccess { securityScopedURLs[obj.id] = url }
         videoPlayers[obj.id] = player
         embeddedObjects.append(obj)
+        limitNotice = nil
         refreshExclusionAndFont?()
     }
 
     public func insertYouTubeURL(_ rawURL: String) -> Bool {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedYouTubeCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded YouTube videos allowed."
+            return false
+        }
         guard let parsed = YouTubeURLParser.parse(rawURL) else {
             return false
         }
@@ -109,6 +144,7 @@ public final class NoteCanvasController: ObservableObject {
             height: 248
         )
         embeddedObjects.append(obj)
+        limitNotice = nil
         refreshExclusionAndFont?()
         return true
     }
@@ -130,6 +166,7 @@ public final class NoteCanvasController: ObservableObject {
             scoped.stopAccessingSecurityScopedResource()
         }
         embeddedObjects.removeAll(where: { $0.id == id })
+        limitNotice = nil
         refreshExclusionAndFont?()
     }
 
@@ -143,6 +180,7 @@ public final class NoteCanvasController: ObservableObject {
         securityScopedURLs.removeAll()
         embeddedObjects.removeAll()
         hasTextContent = false
+        limitNotice = nil
         guard let tv = textView else { return }
         tv.textStorage?.setAttributedString(NSAttributedString(string: ""))
         refreshExclusionAndFont?()

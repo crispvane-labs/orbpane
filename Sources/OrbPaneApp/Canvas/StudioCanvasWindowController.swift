@@ -225,7 +225,7 @@ private struct StudioCanvasRootView: View {
                     }
                     if mediaController.mediaKind != .none {
                         MonochromeButton("Clear Media", isActive: false) {
-                            mediaController.clearMedia()
+                            mediaController.clearMedia(resetCount: true)
                         }
                     }
                 } else if revealedToolbarMode == .textMode {
@@ -271,6 +271,23 @@ private struct StudioCanvasRootView: View {
             .padding(12)
             .background(palette.windowBackground)
             .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
+
+            if let activeLimitNotice = noteController.limitNotice ?? mediaController.limitNotice {
+                HStack(spacing: 10) {
+                    Text(activeLimitNotice)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer()
+                    MonochromeButton("Dismiss", isActive: false) {
+                        noteController.limitNotice = nil
+                        mediaController.limitNotice = nil
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(palette.windowBackground)
+                .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
+            }
 
             if showYouTubePicker {
                 VStack(alignment: .leading, spacing: 10) {
@@ -323,11 +340,14 @@ private struct StudioCanvasRootView: View {
                                             .foregroundStyle(palette.secondaryText)
                                             .lineLimit(1)
                                         MonochromeButton("Insert Video", isActive: false) {
-                                            _ = noteController.insertYouTubeURL(item.watchURL)
-                                            showYouTubePicker = false
-                                            youtubeSearchResults = []
-                                            youtubeQueryInput = ""
-                                            youtubeError = nil
+                                            if noteController.insertYouTubeURL(item.watchURL) {
+                                                showYouTubePicker = false
+                                                youtubeSearchResults = []
+                                                youtubeQueryInput = ""
+                                                youtubeError = nil
+                                            } else if let limitErr = noteController.limitNotice {
+                                                youtubeError = limitErr
+                                            }
                                         }
                                     }
                                     .padding(10)
@@ -458,11 +478,15 @@ private struct StudioCanvasRootView: View {
             return
         }
         // Direct YouTube link -> embed immediately
-        if noteController.insertYouTubeURL(trimmed) {
-            youtubeQueryInput = ""
-            youtubeSearchResults = []
-            youtubeError = nil
-            showYouTubePicker = false
+        if YouTubeURLParser.parse(trimmed) != nil {
+            if noteController.insertYouTubeURL(trimmed) {
+                youtubeQueryInput = ""
+                youtubeSearchResults = []
+                youtubeError = nil
+                showYouTubePicker = false
+            } else if let limitErr = noteController.limitNotice {
+                youtubeError = limitErr
+            }
             return
         }
         // Otherwise search YouTube by keywords
