@@ -46,31 +46,41 @@ public struct MonochromeTickButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     public let title: String
     public let isActive: Bool
+    public let minWidth: CGFloat?
 
-    public init(title: String, isActive: Bool = false) {
+    public init(title: String, isActive: Bool = false, minWidth: CGFloat? = nil) {
         self.title = title
         self.isActive = isActive
+        self.minWidth = minWidth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
+        let isSelected = isActive || configuration.isPressed
         let displayTitle = ButtonTitleFormatter.format(
             title,
-            isActiveOrPressed: isActive || configuration.isPressed
+            isActiveOrPressed: isSelected
         )
+        // Active/Selected state:
+        // - Dark Mode: black background, white text + white tick, white outline
+        // - Light Mode: white background, black text + black tick, black outline
+        let bgColor = isSelected ? palette.windowBackground : palette.buttonBackground
+        let fgColor = isSelected ? palette.primaryText : palette.buttonForeground
+
         Text(displayTitle)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(palette.buttonForeground)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .frame(minHeight: 30)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, 12)
+            .frame(minWidth: minWidth, minHeight: 34, maxHeight: 34)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(palette.buttonBackground)
+                    .fill(bgColor)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(palette.borderColor, lineWidth: 1)
+                    .stroke(palette.borderColor, lineWidth: isSelected ? 1.75 : 1.0)
             )
             .opacity(configuration.isPressed ? 0.85 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -80,11 +90,18 @@ public struct MonochromeTickButtonStyle: ButtonStyle {
 public struct MonochromeButton: View {
     public let title: String
     public let isActive: Bool
+    public let minWidth: CGFloat?
     public let action: () -> Void
 
-    public init(_ title: String, isActive: Bool = false, action: @escaping () -> Void) {
+    public init(
+        _ title: String,
+        isActive: Bool = false,
+        minWidth: CGFloat? = nil,
+        action: @escaping () -> Void
+    ) {
         self.title = title
         self.isActive = isActive
+        self.minWidth = minWidth
         self.action = action
     }
 
@@ -92,7 +109,7 @@ public struct MonochromeButton: View {
         Button(action: action) {
             EmptyView()
         }
-        .buttonStyle(MonochromeTickButtonStyle(title: title, isActive: isActive))
+        .buttonStyle(MonochromeTickButtonStyle(title: title, isActive: isActive, minWidth: minWidth))
         .accessibilityLabel(ButtonTitleFormatter.format(title, isActiveOrPressed: isActive))
     }
 }

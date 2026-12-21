@@ -200,57 +200,39 @@ private struct StudioCanvasRootView: View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
 
         VStack(spacing: 0) {
-            // Top monochrome Studio Canvas toolbar — two clean separate rows:
-            // Row 1 = Text Mode & nested Text Mode actions (+ Start/Stop Recording on right)
-            // Row 2 = Slides & nested Slides actions (+ Add Slide / Delete Slide on right)
+            // Top monochrome Studio Canvas toolbar — uniform single-line buttons on two clean rows:
+            // Row 1 = Text Mode & Slides (+ PiP Bubble On/Off & Start/Stop Recording on right)
+            // Row 2 = Nested buttons for the active mode (alphabetical) + Add Slide / Delete Slide on right for Slides
             VStack(alignment: .leading, spacing: 8) {
-                // Row 1: Text Mode
+                // Row 1: Master Mode Buttons + Recording Controls
                 HStack(spacing: 8) {
                     MonochromeButton(
                         "Text Mode",
-                        isActive: revealedToolbarMode == .textMode
+                        isActive: revealedToolbarMode == .textMode,
+                        minWidth: 106
                     ) {
                         revealedToolbarMode = .textMode
                         settingsStore.settings.canvasMode = .textMode
                         noteController.focusTopLeftCursor()
                     }
 
-                    if revealedToolbarMode == .textMode {
-                        if noteController.hasAnyNoteContent {
-                            MonochromeButton("Clear Note", isActive: false) {
-                                noteController.clearNote()
-                            }
-                        }
-                        insertArrowPopoverButton(isPresented: $showTextArrowPopover, palette: palette) { style in
-                            noteController.insertArrow(style: style)
-                        }
-                        MonochromeButton("Insert Image", isActive: false) {
-                            noteController.insertImageFromPanel()
-                        }
-                        MonochromeButton("Insert Lines", isActive: false) {
-                            noteController.insertLine()
-                        }
-                        insertShapesPopoverButton(isPresented: $showTextShapesPopover, palette: palette) { kind in
-                            noteController.insertShape(kind: kind)
-                        }
-                        MonochromeButton("Insert Textbox", isActive: false) {
-                            noteController.insertTextbox()
-                        }
-                        MonochromeButton("Insert Video", isActive: false) {
-                            noteController.insertVideoFromPanel()
-                        }
-                        MonochromeButton("Insert YouTube", isActive: showYouTubePicker && settingsStore.settings.canvasMode == .textMode) {
-                            settingsStore.settings.canvasMode = .textMode
-                            youtubeError = nil
-                            showYouTubePicker.toggle()
-                        }
+                    MonochromeButton(
+                        "Slides",
+                        isActive: revealedToolbarMode == .mediaBackdrop,
+                        minWidth: 106
+                    ) {
+                        revealedToolbarMode = .mediaBackdrop
+                        settingsStore.settings.canvasMode = .mediaBackdrop
+                        showYouTubePicker = false
+                        onSyncPagingOverlay(false, 0, 0)
                     }
 
                     Spacer()
 
                     MonochromeButton(
                         settingsStore.settings.pipEnabled ? "PiP Bubble On" : "PiP Bubble Off",
-                        isActive: settingsStore.settings.pipEnabled
+                        isActive: settingsStore.settings.pipEnabled,
+                        minWidth: 132
                     ) {
                         settingsStore.settings.pipEnabled.toggle()
                         Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
@@ -258,15 +240,15 @@ private struct StudioCanvasRootView: View {
                     }
 
                     if let remaining = captureEngine.countdownSecondsRemaining {
-                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: true) {
+                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: true, minWidth: 132) {
                             captureEngine.cancelCountdown()
                         }
                     } else if captureEngine.isRecording {
-                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
+                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true, minWidth: 132) {
                             Task { await captureEngine.stopRecording() }
                         }
                     } else {
-                        MonochromeButton("Start Recording", isActive: false) {
+                        MonochromeButton("Start Recording", isActive: false, minWidth: 132) {
                             Task {
                                 if let winID = getWindowID() {
                                     await captureEngine.startRecordingStudioCanvas(
@@ -281,57 +263,78 @@ private struct StudioCanvasRootView: View {
                     }
                 }
 
-                // Row 2: Slides (Google Slides–style deck)
+                // Row 2: Nested Action Buttons (Uniform single-line pills, sorted alphabetically)
                 HStack(spacing: 8) {
-                    MonochromeButton(
-                        "Slides",
-                        isActive: revealedToolbarMode == .mediaBackdrop
-                    ) {
-                        revealedToolbarMode = .mediaBackdrop
-                        settingsStore.settings.canvasMode = .mediaBackdrop
-                        showYouTubePicker = false
-                        onSyncPagingOverlay(false, 0, 0)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            if revealedToolbarMode == .textMode {
+                                if noteController.hasAnyNoteContent {
+                                    MonochromeButton("Clear Note", isActive: false, minWidth: 106) {
+                                        noteController.clearNote()
+                                    }
+                                }
+                                insertArrowPopoverButton(isPresented: $showTextArrowPopover, palette: palette) { style in
+                                    noteController.insertArrow(style: style)
+                                }
+                                MonochromeButton("Insert Image", isActive: false, minWidth: 106) {
+                                    noteController.insertImageFromPanel()
+                                }
+                                MonochromeButton("Insert Lines", isActive: false, minWidth: 106) {
+                                    noteController.insertLine()
+                                }
+                                insertShapesPopoverButton(isPresented: $showTextShapesPopover, palette: palette) { kind in
+                                    noteController.insertShape(kind: kind)
+                                }
+                                MonochromeButton("Insert Textbox", isActive: false, minWidth: 106) {
+                                    noteController.insertTextbox()
+                                }
+                                MonochromeButton("Insert Video", isActive: false, minWidth: 106) {
+                                    noteController.insertVideoFromPanel()
+                                }
+                                MonochromeButton("Insert YouTube", isActive: showYouTubePicker && settingsStore.settings.canvasMode == .textMode, minWidth: 106) {
+                                    settingsStore.settings.canvasMode = .textMode
+                                    youtubeError = nil
+                                    showYouTubePicker.toggle()
+                                }
+                            } else {
+                                MonochromeButton("Clear Slide", isActive: false, minWidth: 106) {
+                                    mediaController.clearMedia(resetCount: true)
+                                }
+                                insertArrowPopoverButton(isPresented: $showSlideArrowPopover, palette: palette) { style in
+                                    mediaController.insertArrowOnCurrentSlide(style: style)
+                                }
+                                MonochromeButton("Insert Backdrop", isActive: false, minWidth: 106) {
+                                    mediaController.insertAnyBackdropMediaFromPanel()
+                                }
+                                MonochromeButton("Insert Image", isActive: false, minWidth: 106) {
+                                    mediaController.insertEmbeddedImageOnCurrentSlide()
+                                }
+                                MonochromeButton("Insert Lines", isActive: false, minWidth: 106) {
+                                    mediaController.insertLineOnCurrentSlide()
+                                }
+                                insertShapesPopoverButton(isPresented: $showSlideShapesPopover, palette: palette) { kind in
+                                    mediaController.insertShapeOnCurrentSlide(kind: kind)
+                                }
+                                MonochromeButton("Insert Textbox", isActive: false, minWidth: 106) {
+                                    mediaController.insertTextboxOnCurrentSlide()
+                                }
+                                MonochromeButton("Insert Video", isActive: false, minWidth: 106) {
+                                    mediaController.insertEmbeddedVideoOnCurrentSlide()
+                                }
+                                MonochromeButton("Insert YouTube", isActive: showYouTubePicker && settingsStore.settings.canvasMode == .mediaBackdrop, minWidth: 106) {
+                                    settingsStore.settings.canvasMode = .mediaBackdrop
+                                    youtubeError = nil
+                                    showYouTubePicker.toggle()
+                                }
+                            }
+                        }
                     }
 
                     if revealedToolbarMode == .mediaBackdrop {
-                        MonochromeButton("Clear Slide", isActive: false) {
-                            mediaController.clearMedia(resetCount: true)
-                        }
-                        insertArrowPopoverButton(isPresented: $showSlideArrowPopover, palette: palette) { style in
-                            mediaController.insertArrowOnCurrentSlide(style: style)
-                        }
-                        MonochromeButton("Insert Backdrop", isActive: false) {
-                            mediaController.insertAnyBackdropMediaFromPanel()
-                        }
-                        MonochromeButton("Insert Image", isActive: false) {
-                            mediaController.insertEmbeddedImageOnCurrentSlide()
-                        }
-                        MonochromeButton("Insert Lines", isActive: false) {
-                            mediaController.insertLineOnCurrentSlide()
-                        }
-                        insertShapesPopoverButton(isPresented: $showSlideShapesPopover, palette: palette) { kind in
-                            mediaController.insertShapeOnCurrentSlide(kind: kind)
-                        }
-                        MonochromeButton("Insert Textbox", isActive: false) {
-                            mediaController.insertTextboxOnCurrentSlide()
-                        }
-                        MonochromeButton("Insert Video", isActive: false) {
-                            mediaController.insertEmbeddedVideoOnCurrentSlide()
-                        }
-                        MonochromeButton("Insert YouTube", isActive: showYouTubePicker && settingsStore.settings.canvasMode == .mediaBackdrop) {
-                            settingsStore.settings.canvasMode = .mediaBackdrop
-                            youtubeError = nil
-                            showYouTubePicker.toggle()
-                        }
-                    }
-
-                    Spacer()
-
-                    if revealedToolbarMode == .mediaBackdrop {
-                        MonochromeButton("Add Slide", isActive: false) {
+                        MonochromeButton("Add Slide", isActive: false, minWidth: 106) {
                             mediaController.addSlide(maxLimit: settingsStore.settings.maxSlidesLimit)
                         }
-                        MonochromeButton("Delete Slide", isActive: false) {
+                        MonochromeButton("Delete Slide", isActive: false, minWidth: 106) {
                             mediaController.deleteCurrentSlide()
                         }
                     }
@@ -608,13 +611,13 @@ private struct StudioCanvasRootView: View {
         palette: MonochromePalette,
         onSelect: @escaping (CanvasArrowStyle) -> Void
     ) -> some View {
-        MonochromeButton("Insert Arrow ⌄", isActive: isPresented.wrappedValue) {
+        MonochromeButton("Insert Arrow ⌄", isActive: isPresented.wrappedValue, minWidth: 106) {
             isPresented.wrappedValue.toggle()
         }
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(CanvasArrowStyle.allCases) { style in
-                    MonochromeButton(style.displayTitle, isActive: false) {
+                    MonochromeButton(style.displayTitle, isActive: false, minWidth: 150) {
                         onSelect(style)
                         isPresented.wrappedValue = false
                     }
@@ -630,13 +633,13 @@ private struct StudioCanvasRootView: View {
         palette: MonochromePalette,
         onSelect: @escaping (CanvasShapeKind) -> Void
     ) -> some View {
-        MonochromeButton("Insert Shapes ⌄", isActive: isPresented.wrappedValue) {
+        MonochromeButton("Insert Shapes ⌄", isActive: isPresented.wrappedValue, minWidth: 106) {
             isPresented.wrappedValue.toggle()
         }
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(CanvasShapeKind.allCases) { kind in
-                    MonochromeButton(kind.displayTitle, isActive: false) {
+                    MonochromeButton(kind.displayTitle, isActive: false, minWidth: 130) {
                         onSelect(kind)
                         isPresented.wrappedValue = false
                     }
