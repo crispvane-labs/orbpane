@@ -4,17 +4,114 @@ import AVKit
 import WebKit
 import OrbPaneCore
 
+/// Floating NSPanel holding Prev / Next buttons to the left of the Studio Canvas PiP bubble.
+/// Because it is a separate NSPanel (not part of the Studio Canvas NSWindow), it stays
+/// visible and clickable for the user during recording while NEVER being captured into the .mp4!
 @MainActor
-public final class StudioCanvasWindowController {
+public final class NotePagingOverlayPanelController {
+    private var panel: NSPanel?
+
+    public init() {}
+
+    public func update(
+        visible: Bool,
+        anchorScreenOrigin: NSPoint,
+        noteController: NoteCanvasController
+    ) {
+        guard visible else {
+            hide()
+            return
+        }
+
+        let size = NSSize(width: 82, height: 86)
+        let frame = NSRect(origin: anchorScreenOrigin, size: size)
+
+        if let existing = panel {
+            existing.setFrame(frame, display: true)
+            if !existing.isVisible {
+                existing.orderFrontRegardless()
+            }
+            return
+        }
+
+        let newPanel = NSPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        newPanel.level = .floating
+        newPanel.isOpaque = false
+        newPanel.backgroundColor = .clear
+        newPanel.hasShadow = false
+        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        newPanel.contentView = NSHostingView(
+            rootView: NotePagingPanelView(noteController: noteController)
+        )
+        newPanel.orderFrontRegardless()
+        self.panel = newPanel
+    }
+
+    public func hide() {
+        panel?.orderOut(nil)
+    }
+}
+
+private struct NotePagingPanelView: View {
+    @ObservedObject var noteController: NoteCanvasController
+
+    var body: some View {
+        VStack(spacing: 8) {
+            MonochromeButton("Prev", isActive: false) {
+                noteController.pageUp()
+            }
+            MonochromeButton("Next", isActive: false) {
+                noteController.pageDown()
+            }
+        }
+        .frame(width: 82, height: 86)
+    }
+}
+
+@MainActor
+public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     public let noteController = NoteCanvasController()
     public let mediaController = MediaBackdropController()
+    private let pagingPanelController = NotePagingOverlayPanelController()
 
-    public init() {}
+    public override init() {
+        super.init()
+    }
 
     public var windowID: CGWindowID? {
         guard let num = window?.windowNumber, num > 0 else { return nil }
         return CGWindowID(num)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        pagingPanelController.hide()
+    }
+
+    public func syncPagingOverlay(
+        visible: Bool,
+        pipLeftInContent: CGFloat,
+        pipMidYInContent: CGFloat
+    ) {
+        guard visible, let win = window, win.isVisible else {
+            pagingPanelController.hide()
+            return
+        }
+        let contentRectInScreen = win.convertToScreen(win.contentLayoutRect)
+        let screenX = contentRectInScreen.origin.x + max(4, pipLeftInContent - 90)
+        // SwiftUI Y is top-down inside content view; AppKit screen Y is bottom-up
+        let screenMidY = contentRectInScreen.maxY - pipMidYInContent
+        let screenY = screenMidY - 43.0
+        pagingPanelController.update(
+            visible: true,
+            anchorScreenOrigin: NSPoint(x: screenX, y: screenY),
+            noteController: noteController
+        )
     }
 
     public func open(
@@ -41,6 +138,9 @@ public final class StudioCanvasWindowController {
             noteController: noteController,
             mediaController: mediaController,
             getWindowID: { [weak self] in self?.windowID },
+            onSyncPagingOverlay: { [weak self] visible, leftX, midY in
+                self?.syncPagingOverlay(visible: visible, pipLeftInContent: leftX, pipMidYInContent: midY)
+            },
             onOpenSettings: onOpenSettings
         )
 
@@ -52,6 +152,7 @@ public final class StudioCanvasWindowController {
         )
         win.title = "OrbPane Studio Canvas"
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.center()
         win.contentView = NSHostingView(rootView: rootView)
         win.makeKeyAndOrderFront(nil)
@@ -68,6 +169,7 @@ private struct StudioCanvasRootView: View {
     @ObservedObject var noteController: NoteCanvasController
     @ObservedObject var mediaController: MediaBackdropController
     let getWindowID: () -> CGWindowID?
+    let onSyncPagingOverlay: (Bool, CGFloat, CGFloat) -> Void
     let onOpenSettings: () -> Void
 
     @State private var showYouTubePicker: Bool = false
@@ -94,15 +196,28 @@ private struct StudioCanvasRootView: View {
                     "Media Backdrop",
                     isActive: settingsStore.settings.canvasMode == .mediaBackdrop
                 ) {
-                    settingsStore.settings.canvasMode = .mediaBackdrop
+                    if settingsStore.settings.canvasMode == .mediaBackdrop {
+                        mediaController.insertAnyBackdropMediaFromPanel()
+                    } else {
+                        settingsStore.settings.canvasMode = .mediaBackdrop
+                        onSyncPagingOverlay(false, 0, 0)
+                    }
                 }
 
                 if settingsStore.settings.canvasMode == .mediaBackdrop {
                     MonochromeButton("Insert Image…", isActive: false) {
-                        mediaController.insertImageFromPanel()
+                        if mediaController.mediaKind == .none {
+                            mediaController.insertImageFromPanel()
+                        } else {
+                            noteController.insertImageFromPanel()
+                        }
                     }
                     MonochromeButton("Insert Video…", isActive: false) {
-                        mediaController.insertVideoFromPanel()
+                        if mediaController.mediaKind == .none {
+                            mediaController.insertVideoFromPanel()
+                        } else {
+                            noteController.insertVideoFromPanel()
+                        }
                     }
                     if mediaController.mediaKind != .none {
                         MonochromeButton("Clear Media", isActive: false) {
@@ -239,6 +354,17 @@ private struct StudioCanvasRootView: View {
                 ZStack(alignment: .topLeading) {
                     if settingsStore.settings.canvasMode == .mediaBackdrop {
                         mediaBackdropLayer(size: geo.size, palette: palette)
+
+                        // Additional draggable, resizable images/videos embedded on top of the Media Backdrop
+                        ForEach(noteController.embeddedObjects) { obj in
+                            DraggableEmbeddedObjectView(
+                                object: obj,
+                                scrollOffsetY: 0,
+                                canvasSize: geo.size,
+                                noteController: noteController,
+                                palette: palette
+                            )
+                        }
                     } else {
                         TextModeNoteEditorRepresentable(
                             settingsStore: settingsStore,
@@ -266,6 +392,7 @@ private struct StudioCanvasRootView: View {
                             settingsStore: settingsStore,
                             pipEngine: pipEngine,
                             noteController: noteController,
+                            onSyncPagingOverlay: onSyncPagingOverlay,
                             palette: palette
                         )
                     }
@@ -405,6 +532,7 @@ private struct LiveDraggablePiPBubbleView: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var noteController: NoteCanvasController
+    let onSyncPagingOverlay: (Bool, CGFloat, CGFloat) -> Void
     let palette: MonochromePalette
 
     @State private var dragStartX: CGFloat?
@@ -413,7 +541,7 @@ private struct LiveDraggablePiPBubbleView: View {
 
     var body: some View {
         let showPagingControls = (settingsStore.settings.canvasMode == .textMode) && noteController.hasOverflowPages
-        let accessoryWidth: CGFloat = showPagingControls ? 84 : 0
+        let accessoryWidth: CGFloat = showPagingControls ? 88 : 0
         let norm = NormalizedPiPRect(
             x: settingsStore.settings.pipNormalizedX,
             y: settingsStore.settings.pipNormalizedY,
@@ -428,28 +556,14 @@ private struct LiveDraggablePiPBubbleView: View {
             minSide: 110
         )
         let side = bounded.width
-        let totalWidth = side + accessoryWidth
         let bubbleX = min(max(accessoryWidth, bounded.origin.x), max(accessoryWidth, canvasSize.width - side))
-        let groupLeftX = max(0, bubbleX - accessoryWidth)
         let topY = min(max(0, bounded.origin.y), max(0, canvasSize.height - side))
-
-        let centerX = groupLeftX + totalWidth / 2.0
+        let centerX = bubbleX + side / 2.0
         let centerY = topY + side / 2.0
+        // Account for top toolbar height (~58pt) when positioning the floating uncaptured Prev/Next NSPanel
+        let toolbarOffsetY: CGFloat = 58
 
-        HStack(alignment: .center, spacing: 8) {
-            if showPagingControls {
-                VStack(spacing: 8) {
-                    MonochromeButton("Prev", isActive: false) {
-                        noteController.pageUp()
-                    }
-                    MonochromeButton("Next", isActive: false) {
-                        noteController.pageDown()
-                    }
-                }
-                .frame(width: 76)
-            }
-
-            ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottomTrailing) {
                 Group {
                     if let cg = pipEngine.previewImage {
                         Image(decorative: cg, scale: 1.0)
@@ -526,30 +640,44 @@ private struct LiveDraggablePiPBubbleView: View {
                                 }
                         )
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                if !isRecording {
-                    Button {
-                        settingsStore.settings.pipEnabled = false
-                        noteController.refreshExclusionAndFont?()
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
-                                .frame(width: 26, height: 26)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Color.white)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help("Hide PiP Webcam Bubble (never captured in recording)")
-                }
-            }
-            .frame(width: side, height: side)
         }
-        .frame(width: totalWidth, height: side)
+        .overlay(alignment: .topTrailing) {
+            if !isRecording {
+                Button {
+                    settingsStore.settings.pipEnabled = false
+                    onSyncPagingOverlay(false, 0, 0)
+                    noteController.refreshExclusionAndFont?()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                            .frame(width: 26, height: 26)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Hide PiP Webcam Bubble (never captured in recording)")
+            }
+        }
+        .frame(width: side, height: side)
         .position(x: centerX, y: centerY)
+        .onAppear {
+            onSyncPagingOverlay(showPagingControls, bubbleX, centerY + toolbarOffsetY)
+        }
+        .onChange(of: showPagingControls) { _, newVal in
+            onSyncPagingOverlay(newVal, bubbleX, centerY + toolbarOffsetY)
+        }
+        .onChange(of: bubbleX) { _, newX in
+            onSyncPagingOverlay(showPagingControls, newX, centerY + toolbarOffsetY)
+        }
+        .onChange(of: centerY) { _, newY in
+            onSyncPagingOverlay(showPagingControls, bubbleX, newY + toolbarOffsetY)
+        }
+        .onDisappear {
+            onSyncPagingOverlay(false, 0, 0)
+        }
     }
 }
 

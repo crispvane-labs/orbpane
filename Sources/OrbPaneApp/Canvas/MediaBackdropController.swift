@@ -24,6 +24,15 @@ public final class MediaBackdropController: ObservableObject {
 
     public init() {}
 
+    public func insertAnyBackdropMediaFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Media Backdrop (Image or Video)"
+        panel.allowedContentTypes = [.image, .png, .jpeg, .heic, .mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        loadMedia(url: url)
+    }
+
     public func insertImageFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Insert Canvas Backdrop Image"

@@ -167,7 +167,10 @@ public struct MainRecorderView: View {
                         ) {
                             settingsStore.settings.captureMode = mode
                             if mode == .customRegion {
+                                captureEngine.hidePiPBubble()
                                 captureEngine.openRegionSelector(settingsStore: settingsStore)
+                            } else if settingsStore.settings.pipEnabled {
+                                Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
                             }
                         }
                     }
