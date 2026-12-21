@@ -10,6 +10,8 @@ public struct MainRecorderView: View {
     public let onAppearanceChanged: (AppearanceMode) -> Void
 
     private let previewCursorRenderer = VirtualCursorRenderer()
+    @State private var showWindowPickerPopover: Bool = false
+    @State private var windowSearchQuery: String = ""
 
     public init(
         settingsStore: AppSettingsStore,
@@ -62,7 +64,14 @@ public struct MainRecorderView: View {
                     .foregroundStyle(palette.secondaryText)
             }
             Spacer()
-            if captureEngine.isRecording {
+            if let remaining = captureEngine.countdownSecondsRemaining {
+                MonochromeButton(
+                    "Cancel Timer (\(remaining)s)",
+                    isActive: true
+                ) {
+                    captureEngine.cancelCountdown()
+                }
+            } else if captureEngine.isRecording {
                 MonochromeButton(
                     "Stop Recording (\(captureEngine.formattedElapsedTime))",
                     isActive: true
@@ -189,13 +198,20 @@ public struct MainRecorderView: View {
                     }
                 case .appWindow:
                     if !captureEngine.windows.isEmpty {
-                        Picker("App Window:", selection: $captureEngine.selectedWindowID) {
-                            ForEach(captureEngine.windows) { win in
-                                Text(win.displayLabel).tag(Optional(win.id))
+                        HStack(spacing: 10) {
+                            Text("App Window:")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.primaryText)
+
+                            let selectedLabel = captureEngine.windows.first(where: { $0.id == captureEngine.selectedWindowID })?.displayLabel ?? "Select App Window"
+                            MonochromeButton("\(selectedLabel) ⌄", isActive: showWindowPickerPopover) {
+                                windowSearchQuery = ""
+                                showWindowPickerPopover.toggle()
+                            }
+                            .popover(isPresented: $showWindowPickerPopover, arrowEdge: .bottom) {
+                                searchableAppWindowPopover(palette: palette)
                             }
                         }
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: 480)
                     } else {
                         Text("No capturable windows found yet. Click Refresh Sources after granting Screen Recording permission.")
                             .font(.system(size: 12))
@@ -349,6 +365,24 @@ public struct MainRecorderView: View {
                                 isActive: settingsStore.settings.virtualPointerOutlineColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
                             ) {
                                 settingsStore.settings.virtualPointerOutlineColorHex = preset.hex
+                                captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                            }
+                        }
+                    }
+                }
+
+                // Virtual Pointer Click Ring Colour (2 cm expanding ring on left click for 2 seconds)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Virtual Pointer Click Ring Colour")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 8) {
+                        ForEach(ColorPresets.virtualPointer) { preset in
+                            MonochromeButton(
+                                preset.name,
+                                isActive: settingsStore.settings.virtualPointerClickRingColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            ) {
+                                settingsStore.settings.virtualPointerClickRingColorHex = preset.hex
                                 captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
                             }
                         }
@@ -526,6 +560,47 @@ public struct MainRecorderView: View {
                     .foregroundStyle(palette.secondaryText)
             }
         }
+    }
+
+    private func searchableAppWindowPopover(palette: MonochromePalette) -> some View {
+        let trimmed = windowSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = trimmed.isEmpty
+            ? captureEngine.windows
+            : captureEngine.windows.filter { win in
+                win.displayLabel.localizedCaseInsensitiveContains(trimmed)
+                    || win.appName.localizedCaseInsensitiveContains(trimmed)
+                    || win.title.localizedCaseInsensitiveContains(trimmed)
+            }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            TextField("Search open app windows…", text: $windowSearchQuery)
+                .textFieldStyle(.roundedBorder)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if filtered.isEmpty {
+                        Text("No matching app windows found.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(filtered) { win in
+                            let isSelected = (captureEngine.selectedWindowID == win.id)
+                            MonochromeButton(win.displayLabel, isActive: isSelected) {
+                                captureEngine.selectedWindowID = win.id
+                                showWindowPickerPopover = false
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 260)
+        }
+        .padding(12)
+        .frame(width: 440)
+        .background(palette.windowBackground)
+        .foregroundStyle(palette.primaryText)
     }
 
     private func sectionBox<Content: View>(

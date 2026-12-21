@@ -30,9 +30,11 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var virtualPointerScale: Double
     private var virtualPointerColorHex: String
     private var virtualPointerOutlineColorHex: String
+    private var virtualPointerClickRingColorHex: String
     private var captureGlobalRect: CGRect
     private var mouseGlobalLocation: CGPoint = .zero
     private var isMousePressed: Bool = false
+    private var clickRingEvents: [(globalLocation: CGPoint, startTime: TimeInterval)] = []
     private var keystrokeHUDTokens: [String] = []
     private var keystrokeHUDOpacity: Double = 0.0
     private var pipEnabled: Bool
@@ -45,6 +47,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
         virtualPointerOutlineColorHex: String,
+        virtualPointerClickRingColorHex: String,
         captureGlobalRect: CGRect,
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
@@ -55,6 +58,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
+        self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
         self.captureGlobalRect = captureGlobalRect
         self.pipEnabled = pipEnabled
         self.pipNormalizedRect = pipNormalizedRect
@@ -62,19 +66,27 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.pipImageProvider = pipImageProvider
     }
 
-    func updatePointer(location: CGPoint, isPressed: Bool) {
+    func updatePointer(location: CGPoint, isPressed: Bool, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
         lock.lock()
+        let wasPressed = isMousePressed
         mouseGlobalLocation = location
         isMousePressed = isPressed
+        if isPressed && !wasPressed {
+            clickRingEvents.append((globalLocation: location, startTime: now))
+            if clickRingEvents.count > 24 {
+                clickRingEvents.removeFirst(clickRingEvents.count - 24)
+            }
+        }
         lock.unlock()
     }
 
-    func updateStyle(enabled: Bool, scale: Double, colorHex: String, outlineColorHex: String) {
+    func updateStyle(enabled: Bool, scale: Double, colorHex: String, outlineColorHex: String, clickRingColorHex: String) {
         lock.lock()
         virtualPointerEnabled = enabled
         virtualPointerScale = scale
         virtualPointerColorHex = colorHex
         virtualPointerOutlineColorHex = outlineColorHex
+        virtualPointerClickRingColorHex = clickRingColorHex
         lock.unlock()
     }
 
@@ -94,14 +106,18 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     }
 
     func snapshot() -> CompositorFrameState {
+        let now = Date().timeIntervalSinceReferenceDate
         lock.lock()
         let enabled = virtualPointerEnabled
         let scale = virtualPointerScale
         let colorHex = virtualPointerColorHex
         let outlineColorHex = virtualPointerOutlineColorHex
+        let clickRingColorHex = virtualPointerClickRingColorHex
         let captureRect = captureGlobalRect
         let mouseLoc = mouseGlobalLocation
         let pressed = isMousePressed
+        clickRingEvents.removeAll { (now - $0.startTime) >= ClickRingAnimationMath.durationSeconds }
+        let rawRings = clickRingEvents
         let hudTokens = keystrokeHUDTokens
         let hudOpacity = keystrokeHUDOpacity
         let isPiPEnabled = pipEnabled
@@ -113,14 +129,26 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             mouseGlobalLocation: mouseLoc,
             captureGlobalRect: captureRect
         )
+        let activeRings: [ActiveClickRing] = rawRings.compactMap { event in
+            guard let progress = ClickRingAnimationMath.progress(elapsedSeconds: now - event.startTime),
+                  let clickNorm = PointerCoordinateMapper.normalizedTopLeftPoint(
+                      mouseGlobalLocation: event.globalLocation,
+                      captureGlobalRect: captureRect
+                  ) else {
+                return nil
+            }
+            return ActiveClickRing(normalizedTopLeft: clickNorm, progress: progress)
+        }
         let pipBox: UncheckedCIImageBox? = isPiPEnabled ? pipImageProvider().map(UncheckedCIImageBox.init) : nil
         return CompositorFrameState(
             virtualPointerEnabled: enabled,
             virtualPointerScale: scale,
             virtualPointerColorHex: colorHex,
             virtualPointerOutlineColorHex: outlineColorHex,
+            virtualPointerClickRingColorHex: clickRingColorHex,
             normalizedPointerTopLeft: normalized,
             isMousePressed: pressed,
+            activeClickRings: activeRings,
             keystrokeHUDTokens: hudTokens,
             keystrokeHUDOpacity: hudOpacity,
             pipEnabled: isPiPEnabled,
@@ -172,6 +200,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public var selectedWindowID: CGWindowID?
 
     @Published public private(set) var isRecording: Bool = false
+    @Published public private(set) var countdownSecondsRemaining: Int?
     @Published public private(set) var elapsedSeconds: Int = 0
     @Published public private(set) var statusMessage: String = "Ready to record"
     @Published public private(set) var errorMessage: String?
@@ -206,6 +235,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeScopedFolderURL: URL?
     private var elapsedTimer: Timer?
     private var pointerPollTimer: Timer?
+    private var countdownTask: Task<Void, Never>?
 
     private let videoQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.sc.video", qos: .userInitiated)
     private let audioQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.sc.audio", qos: .userInitiated)
@@ -356,8 +386,18 @@ public final class ScreenCaptureEngine: ObservableObject {
             enabled: settings.virtualPointerEnabled,
             scale: settings.virtualPointerScale,
             colorHex: settings.virtualPointerColorHex,
-            outlineColorHex: settings.virtualPointerOutlineColorHex
+            outlineColorHex: settings.virtualPointerOutlineColorHex,
+            clickRingColorHex: settings.virtualPointerClickRingColorHex
         )
+    }
+
+    public func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdownSecondsRemaining = nil
+        if !isRecording {
+            statusMessage = "Recording timer cancelled"
+        }
     }
 
     public func refreshSources() async {
@@ -442,13 +482,49 @@ public final class ScreenCaptureEngine: ObservableObject {
     }
 
     public func startRecording(settings: AppSettings) async {
-        await startRecordingInternal(settings: settings, overrideWindowID: nil, suppressCompositorPiP: false)
+        await startRecordingWithTimer(settings: settings, overrideWindowID: nil, suppressCompositorPiP: false)
     }
 
     /// Records the OrbPane Studio Canvas window directly (capturing the playing video,
     /// inserted image, or Text Mode note together with the live pinned PiP webcam bubble).
     public func startRecordingStudioCanvas(windowID: CGWindowID, settings: AppSettings) async {
-        await startRecordingInternal(settings: settings, overrideWindowID: windowID, suppressCompositorPiP: true)
+        await startRecordingWithTimer(settings: settings, overrideWindowID: windowID, suppressCompositorPiP: true)
+    }
+
+    private func startRecordingWithTimer(
+        settings: AppSettings,
+        overrideWindowID: CGWindowID?,
+        suppressCompositorPiP: Bool
+    ) async {
+        guard !isRecording, countdownSecondsRemaining == nil else { return }
+        let delay = settings.recordingStartTimer.rawValue
+        if delay > 0 {
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                for remaining in stride(from: delay, through: 1, by: -1) {
+                    if Task.isCancelled { return }
+                    self.countdownSecondsRemaining = remaining
+                    self.statusMessage = "Starting recording in \(remaining)s…"
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                if Task.isCancelled { return }
+                self.countdownSecondsRemaining = nil
+                self.countdownTask = nil
+                await self.startRecordingInternal(
+                    settings: settings,
+                    overrideWindowID: overrideWindowID,
+                    suppressCompositorPiP: suppressCompositorPiP
+                )
+            }
+            self.countdownTask = task
+            await task.value
+            return
+        }
+        await startRecordingInternal(
+            settings: settings,
+            overrideWindowID: overrideWindowID,
+            suppressCompositorPiP: suppressCompositorPiP
+        )
     }
 
     private func startRecordingInternal(
@@ -588,6 +664,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 virtualPointerScale: settings.virtualPointerScale,
                 virtualPointerColorHex: settings.virtualPointerColorHex,
                 virtualPointerOutlineColorHex: settings.virtualPointerOutlineColorHex,
+                virtualPointerClickRingColorHex: settings.virtualPointerClickRingColorHex,
                 captureGlobalRect: captureGlobalRect,
                 pipEnabled: suppressCompositorPiP ? false : settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
@@ -596,7 +673,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             )
             stateBox.updatePointer(
                 location: NSEvent.mouseLocation,
-                isPressed: NSEvent.pressedMouseButtons != 0
+                isPressed: (NSEvent.pressedMouseButtons & 1) != 0
             )
 
             let writer = try MP4RecordingWriter(
@@ -784,7 +861,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 guard let self else { return }
                 self.activeStateBox?.updatePointer(
                     location: NSEvent.mouseLocation,
-                    isPressed: NSEvent.pressedMouseButtons != 0
+                    isPressed: (NSEvent.pressedMouseButtons & 1) != 0
                 )
                 self.tickKeystrokeHUD()
             }

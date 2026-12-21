@@ -241,7 +241,11 @@ private struct StudioCanvasRootView: View {
                         noteController.refreshExclusionAndFont?()
                     }
 
-                    if captureEngine.isRecording {
+                    if let remaining = captureEngine.countdownSecondsRemaining {
+                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: true) {
+                            captureEngine.cancelCountdown()
+                        }
+                    } else if captureEngine.isRecording {
                         MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
                             Task { await captureEngine.stopRecording() }
                         }

@@ -86,4 +86,25 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(smallDeck.slides.count, 5)
         XCTAssertFalse(smallDeck.addSlide(maxLimit: 5))
     }
+
+    func testClickRing2SecondExpansionAndRecordingStartTimerOptions() {
+        XCTAssertEqual(ClickRingAnimationMath.durationSeconds, 2.0)
+        XCTAssertEqual(ClickRingAnimationMath.progress(elapsedSeconds: 0.0), 0.0)
+        XCTAssertEqual(ClickRingAnimationMath.progress(elapsedSeconds: 1.0), 0.5)
+        XCTAssertNil(ClickRingAnimationMath.progress(elapsedSeconds: 2.0))
+        XCTAssertNil(ClickRingAnimationMath.progress(elapsedSeconds: -0.1))
+
+        let startRing = ActiveClickRing(normalizedTopLeft: CGPoint(x: 0.5, y: 0.5), progress: 0.0)
+        let midRing = ActiveClickRing(normalizedTopLeft: CGPoint(x: 0.5, y: 0.5), progress: 0.5)
+        let endRing = ActiveClickRing(normalizedTopLeft: CGPoint(x: 0.5, y: 0.5), progress: 1.0)
+        XCTAssertLessThan(startRing.radiusPixels(forVideoHeight: 1080), midRing.radiusPixels(forVideoHeight: 1080))
+        XCTAssertLessThan(midRing.radiusPixels(forVideoHeight: 1080), endRing.radiusPixels(forVideoHeight: 1080))
+        XCTAssertEqual(endRing.radiusPixels(forVideoHeight: 1080), 114.0, accuracy: 0.1)
+        XCTAssertEqual(endRing.radiusPixels(forVideoHeight: 2160), 228.0, accuracy: 0.1)
+        XCTAssertEqual(startRing.opacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(endRing.opacity, 0.0, accuracy: 0.001)
+
+        XCTAssertEqual(RecordingStartTimer.allCases.map(\.rawValue), [0, 5, 10])
+        XCTAssertEqual(AppSettings().recordingStartTimer, .none)
+    }
 }

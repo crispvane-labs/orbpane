@@ -147,4 +147,60 @@ public final class VirtualCursorRenderer: @unchecked Sendable {
         guard let cgImage = ctx.makeImage() else { return nil }
         return (cgImage, CGPoint(x: tipX, y: tipY))
     }
+
+    /// Renders an expanding anti-aliased left-click ring centered in its image bounds.
+    public func clickRingCIImage(
+        radius: CGFloat,
+        colorHex: String,
+        opacity: Double,
+        lineWidth: CGFloat
+    ) -> CIImage? {
+        guard radius >= 2.0, opacity > 0.01 else { return nil }
+        let pad = ceil(lineWidth * 2.0 + 4.0)
+        let dim = Int(ceil((radius + pad) * 2.0))
+        guard dim > 4, dim <= 2048 else { return nil }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: dim,
+            height: dim,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.clear(CGRect(x: 0, y: 0, width: dim, height: dim))
+
+        let center = CGFloat(dim) / 2.0
+        let ringRect = CGRect(
+            x: center - radius,
+            y: center - radius,
+            width: radius * 2.0,
+            height: radius * 2.0
+        )
+
+        let baseColor = RGBAColor(hex: colorHex) ?? RGBAColor(r: 1.0, g: 0.23, b: 0.19)
+        let ringColor = RGBAColor(r: baseColor.r, g: baseColor.g, b: baseColor.b, a: opacity)
+        let contrast = baseColor.contrastingOutline
+        let haloColor = RGBAColor(r: contrast.r, g: contrast.g, b: contrast.b, a: opacity * 0.7)
+
+        // Subtle contrasting outer halo so the click ring pops on both light and dark screens
+        ctx.setStrokeColor(haloColor.cgColor)
+        ctx.setLineWidth(lineWidth + 2.5)
+        ctx.strokeEllipse(in: ringRect)
+
+        // Primary colored click ring
+        ctx.setStrokeColor(ringColor.cgColor)
+        ctx.setLineWidth(lineWidth)
+        ctx.strokeEllipse(in: ringRect)
+
+        guard let cgImage = ctx.makeImage() else { return nil }
+        return CIImage(cgImage: cgImage)
+    }
 }

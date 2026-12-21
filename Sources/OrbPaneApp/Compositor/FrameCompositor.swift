@@ -14,8 +14,10 @@ public struct CompositorFrameState: Sendable {
     public let virtualPointerScale: Double
     public let virtualPointerColorHex: String
     public let virtualPointerOutlineColorHex: String
+    public let virtualPointerClickRingColorHex: String
     public let normalizedPointerTopLeft: CGPoint?
     public let isMousePressed: Bool
+    public let activeClickRings: [ActiveClickRing]
     public let keystrokeHUDTokens: [String]
     public let keystrokeHUDOpacity: Double
     public let pipEnabled: Bool
@@ -28,8 +30,10 @@ public struct CompositorFrameState: Sendable {
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
         virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
+        virtualPointerClickRingColorHex: String = "#FF3B30",
         normalizedPointerTopLeft: CGPoint?,
         isMousePressed: Bool,
+        activeClickRings: [ActiveClickRing] = [],
         keystrokeHUDTokens: [String] = [],
         keystrokeHUDOpacity: Double = 0.0,
         pipEnabled: Bool = false,
@@ -41,8 +45,10 @@ public struct CompositorFrameState: Sendable {
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
+        self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
         self.normalizedPointerTopLeft = normalizedPointerTopLeft
         self.isMousePressed = isMousePressed
+        self.activeClickRings = activeClickRings
         self.keystrokeHUDTokens = keystrokeHUDTokens
         self.keystrokeHUDOpacity = keystrokeHUDOpacity
         self.pipEnabled = pipEnabled
@@ -122,6 +128,34 @@ public final class FrameCompositor: @unchecked Sendable {
                 .transformed(by: CGAffineTransform(scaleX: pScaleX, y: pScaleY))
                 .transformed(by: CGAffineTransform(translationX: ciOriginX, y: ciOriginY))
             composed = positionedPiP.composited(over: composed).cropped(to: targetBounds)
+        }
+
+        // Composite expanding 2 cm left-click rings (2.0 s duration) anchored at each click's pointer tip
+        if !state.activeClickRings.isEmpty {
+            let resolutionFactor = max(0.65, targetSize.height / 1080.0)
+            let ringLineWidth = max(3.0, 4.5 * resolutionFactor)
+            for ring in state.activeClickRings {
+                let radiusPx = ring.radiusPixels(forVideoHeight: targetSize.height)
+                if let ringCI = cursorRenderer.clickRingCIImage(
+                    radius: radiusPx,
+                    colorHex: state.virtualPointerClickRingColorHex,
+                    opacity: ring.opacity,
+                    lineWidth: ringLineWidth
+                ) {
+                    let clickInFit = CGPoint(
+                        x: fitRect.origin.x + ring.normalizedTopLeft.x * fitRect.width,
+                        y: fitRect.origin.y + (1.0 - ring.normalizedTopLeft.y) * fitRect.height
+                    )
+                    let ringSize = ringCI.extent.size
+                    let translatedRing = ringCI.transformed(
+                        by: CGAffineTransform(
+                            translationX: clickInFit.x - ringSize.width / 2.0,
+                            y: clickInFit.y - ringSize.height / 2.0
+                        )
+                    )
+                    composed = translatedRing.composited(over: composed).cropped(to: targetBounds)
+                }
+            }
         }
 
         if state.virtualPointerEnabled,

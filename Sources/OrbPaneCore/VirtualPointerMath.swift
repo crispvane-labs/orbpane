@@ -127,3 +127,36 @@ public enum PointerCoordinateMapper {
         )
     }
 }
+
+/// Active left-mouse-click expanding ring animation math (0 → 2 cm radius over 2.0 s, then auto-disappears).
+public struct ActiveClickRing: Equatable, Sendable {
+    public let normalizedTopLeft: CGPoint
+    public let progress: Double // 0.0 ... 1.0
+
+    public init(normalizedTopLeft: CGPoint, progress: Double) {
+        self.normalizedTopLeft = normalizedTopLeft
+        self.progress = min(max(progress, 0.0), 1.0)
+    }
+
+    /// Physical 2 cm target radius in output video pixels (1080p baseline = 114 px ≈ 2.0 cm on standard macOS displays).
+    public func radiusPixels(forVideoHeight videoHeight: CGFloat) -> CGFloat {
+        let maxRadiusPx = 114.0 * max(0.65, Double(videoHeight) / 1080.0)
+        // Smooth ease-out expansion from pointer tip (2 px) to full 2 cm radius
+        let eased = 1.0 - pow(1.0 - progress, 2.0)
+        return CGFloat(max(2.0, maxRadiusPx * eased))
+    }
+
+    /// Smooth fade-out so the ring stays visible as it expands and disappears cleanly at 2.0 seconds.
+    public var opacity: Double {
+        max(0.0, 1.0 - pow(progress, 1.6))
+    }
+}
+
+public enum ClickRingAnimationMath {
+    public static let durationSeconds: TimeInterval = 2.0
+
+    public static func progress(elapsedSeconds: TimeInterval) -> Double? {
+        guard elapsedSeconds >= 0, elapsedSeconds < durationSeconds else { return nil }
+        return elapsedSeconds / durationSeconds
+    }
+}

@@ -32,6 +32,22 @@ public enum CaptureMode: String, Codable, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public enum RecordingStartTimer: Int, Codable, CaseIterable, Sendable, Identifiable {
+    case none = 0
+    case fiveSeconds = 5
+    case tenSeconds = 10
+
+    public var id: Int { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .none: return "None"
+        case .fiveSeconds: return "5 Seconds"
+        case .tenSeconds: return "10 Seconds"
+        }
+    }
+}
+
 public enum YouTubeResolution: String, Codable, CaseIterable, Sendable, Identifiable {
     case uhd4K
     case hd1080p
@@ -132,6 +148,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var virtualPointerScale: Double
     public var virtualPointerColorHex: String
     public var virtualPointerOutlineColorHex: String
+    public var virtualPointerClickRingColorHex: String
+
+    public var recordingStartTimer: RecordingStartTimer
 
     public var keystrokeHUDEnabled: Bool
     public var keystrokeHUDFadeSeconds: Double
@@ -169,6 +188,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         virtualPointerScale: Double = 1.5,
         virtualPointerColorHex: String = "#000000",
         virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
+        virtualPointerClickRingColorHex: String = "#FF3B30",
+        recordingStartTimer: RecordingStartTimer = .none,
         keystrokeHUDEnabled: Bool = true,
         keystrokeHUDFadeSeconds: Double = 2.0,
         pipEnabled: Bool = true,
@@ -201,6 +222,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.virtualPointerScale = min(max(virtualPointerScale, 1.0), 4.0)
         self.virtualPointerColorHex = virtualPointerColorHex
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
+        self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
+        self.recordingStartTimer = recordingStartTimer
         self.keystrokeHUDEnabled = keystrokeHUDEnabled
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
         self.pipEnabled = pipEnabled

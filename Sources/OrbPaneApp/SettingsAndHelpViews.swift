@@ -111,6 +111,25 @@ public struct SettingsWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("Start Screen Recording Timer")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 10) {
+                        ForEach(RecordingStartTimer.allCases) { timer in
+                            MonochromeButton(
+                                timer.displayTitle,
+                                isActive: settingsStore.settings.recordingStartTimer == timer
+                            ) {
+                                settingsStore.settings.recordingStartTimer = timer
+                            }
+                        }
+                    }
+                    Text("Countdown delay before recording begins when clicking Start Recording.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Slides — Max Slides Limit")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(palette.primaryText)
