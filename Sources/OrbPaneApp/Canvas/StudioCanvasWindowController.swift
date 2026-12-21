@@ -22,6 +22,9 @@ public final class StudioCanvasWindowController {
         captureEngine: ScreenCaptureEngine,
         onOpenSettings: @escaping () -> Void
     ) {
+        if settingsStore.settings.canvasMode == .screenCapture {
+            settingsStore.settings.canvasMode = .textMode
+        }
         if let existing = window {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -67,8 +70,10 @@ private struct StudioCanvasRootView: View {
     let getWindowID: () -> CGWindowID?
     let onOpenSettings: () -> Void
 
-    @State private var showYouTubePrompt: Bool = false
-    @State private var youtubeURLInput: String = ""
+    @State private var showYouTubePicker: Bool = false
+    @State private var youtubeQueryInput: String = ""
+    @State private var youtubeSearchResults: [YouTubeSearchResult] = []
+    @State private var isSearchingYouTube: Bool = false
     @State private var youtubeError: String?
 
     var body: some View {
@@ -111,9 +116,10 @@ private struct StudioCanvasRootView: View {
                     MonochromeButton("Insert Video…", isActive: false) {
                         noteController.insertVideoFromPanel()
                     }
-                    MonochromeButton("Insert YouTube…", isActive: showYouTubePrompt) {
+                    MonochromeButton("Insert YouTube…", isActive: showYouTubePicker) {
+                        settingsStore.settings.canvasMode = .textMode
                         youtubeError = nil
-                        showYouTubePrompt.toggle()
+                        showYouTubePicker.toggle()
                     }
                     MonochromeButton("Clear Note", isActive: false) {
                         noteController.clearNote()
@@ -153,35 +159,81 @@ private struct StudioCanvasRootView: View {
             .background(palette.windowBackground)
             .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
 
-            if showYouTubePrompt && settingsStore.settings.canvasMode == .textMode {
-                HStack(spacing: 10) {
-                    TextField("Paste YouTube URL (e.g. https://www.youtube.com/watch?v=...)", text: $youtubeURLInput)
-                        .textFieldStyle(.roundedBorder)
-                    MonochromeButton("Embed YouTube", isActive: true) {
-                        if noteController.insertYouTubeURL(youtubeURLInput) {
-                            youtubeURLInput = ""
+            if showYouTubePicker {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        TextField("Paste YouTube URL or type keywords to search YouTube…", text: $youtubeQueryInput)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                runYouTubeSearchOrInsert()
+                            }
+
+                        MonochromeButton(isSearchingYouTube ? "Searching…" : "Search / Embed", isActive: isSearchingYouTube) {
+                            runYouTubeSearchOrInsert()
+                        }
+
+                        MonochromeButton("Close", isActive: false) {
+                            showYouTubePicker = false
                             youtubeError = nil
-                            showYouTubePrompt = false
-                        } else {
-                            youtubeError = "Invalid YouTube URL. Paste a valid youtube.com or youtu.be link."
                         }
                     }
-                    MonochromeButton("Cancel", isActive: false) {
-                        showYouTubePrompt = false
-                        youtubeError = nil
+
+                    if let ytErr = youtubeError {
+                        Text(ytErr)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                    }
+
+                    if !youtubeSearchResults.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            HStack(spacing: 12) {
+                                ForEach(youtubeSearchResults) { item in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if let thumb = item.thumbnailURL {
+                                            AsyncImage(url: thumb) { phase in
+                                                switch phase {
+                                                case .success(let img):
+                                                    img.resizable().scaledToFill()
+                                                default:
+                                                    Rectangle().fill(palette.borderColor.opacity(0.15))
+                                                }
+                                            }
+                                            .frame(width: 200, height: 112)
+                                            .clipped()
+                                        }
+                                        Text(item.title)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(palette.primaryText)
+                                            .lineLimit(2)
+                                        Text(item.duration.isEmpty ? item.channel : "\(item.channel) • \(item.duration)")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(palette.secondaryText)
+                                            .lineLimit(1)
+                                        MonochromeButton("Insert Video", isActive: false) {
+                                            _ = noteController.insertYouTubeURL(item.watchURL)
+                                            showYouTubePicker = false
+                                            youtubeSearchResults = []
+                                            youtubeQueryInput = ""
+                                            youtubeError = nil
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(width: 220, alignment: .leading)
+                                    .background(palette.windowBackground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(palette.borderColor, lineWidth: 1)
+                                    )
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
                 .background(palette.windowBackground)
                 .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
-
-                if let ytErr = youtubeError {
-                    Text(ytErr)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                        .padding(.vertical, 4)
-                }
             }
 
             // Main Canvas Viewport: Text Mode + Draggable Embedded Objects OR Media Backdrop, under Live Pinned PiP Bubble
@@ -273,6 +325,34 @@ private struct StudioCanvasRootView: View {
         }
     }
 
+    private func runYouTubeSearchOrInsert() {
+        let trimmed = youtubeQueryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            youtubeError = "Paste a YouTube link or enter keywords to search."
+            return
+        }
+        // Direct YouTube link -> embed immediately
+        if noteController.insertYouTubeURL(trimmed) {
+            youtubeQueryInput = ""
+            youtubeSearchResults = []
+            youtubeError = nil
+            showYouTubePicker = false
+            return
+        }
+        // Otherwise search YouTube by keywords
+        isSearchingYouTube = true
+        youtubeError = nil
+        Task { @MainActor in
+            defer { isSearchingYouTube = false }
+            do {
+                youtubeSearchResults = try await YouTubeSearchService.search(query: trimmed)
+            } catch {
+                youtubeSearchResults = []
+                youtubeError = error.localizedDescription
+            }
+        }
+    }
+
     @ViewBuilder
     private func mediaBackdropLayer(size: CGSize, palette: MonochromePalette) -> some View {
         ZStack {
@@ -332,15 +412,26 @@ private struct LiveDraggablePiPBubbleView: View {
     @State private var resizeStartSide: CGFloat?
 
     var body: some View {
-        let side = max(110, min(520, min(settingsStore.settings.pipNormalizedWidth * canvasSize.width, settingsStore.settings.pipNormalizedHeight * canvasSize.height)))
         let showPagingControls = (settingsStore.settings.canvasMode == .textMode) && noteController.hasOverflowPages
         let accessoryWidth: CGFloat = showPagingControls ? 84 : 0
+        let norm = NormalizedPiPRect(
+            x: settingsStore.settings.pipNormalizedX,
+            y: settingsStore.settings.pipNormalizedY,
+            width: settingsStore.settings.pipNormalizedWidth,
+            height: settingsStore.settings.pipNormalizedHeight
+        )
+        let bounded = PiPGeometryMath.boundedFrame(
+            in: canvasSize,
+            normalized: norm,
+            isCustomPositioned: settingsStore.settings.pipIsCustomPositioned,
+            margin: 16,
+            minSide: 110
+        )
+        let side = bounded.width
         let totalWidth = side + accessoryWidth
-
-        let rawBubbleX = settingsStore.settings.pipNormalizedX * canvasSize.width
-        let bubbleX = min(max(accessoryWidth, rawBubbleX), max(accessoryWidth, canvasSize.width - side))
+        let bubbleX = min(max(accessoryWidth, bounded.origin.x), max(accessoryWidth, canvasSize.width - side))
         let groupLeftX = max(0, bubbleX - accessoryWidth)
-        let topY = min(max(0, settingsStore.settings.pipNormalizedY * canvasSize.height), max(0, canvasSize.height - side))
+        let topY = min(max(0, bounded.origin.y), max(0, canvasSize.height - side))
 
         let centerX = groupLeftX + totalWidth / 2.0
         let centerY = topY + side / 2.0
@@ -395,6 +486,7 @@ private struct LiveDraggablePiPBubbleView: View {
                             let startY = dragStartY ?? topY
                             let newX = min(max(accessoryWidth, startX + value.translation.width), max(accessoryWidth, canvasSize.width - side))
                             let newY = min(max(0, startY + value.translation.height), max(0, canvasSize.height - side))
+                            settingsStore.settings.pipIsCustomPositioned = true
                             settingsStore.settings.pipNormalizedX = Double(newX / max(canvasSize.width, 1))
                             settingsStore.settings.pipNormalizedY = Double(newY / max(canvasSize.height, 1))
                             noteController.refreshExclusionAndFont?()

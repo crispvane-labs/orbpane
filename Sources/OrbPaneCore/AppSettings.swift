@@ -144,6 +144,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var pipNormalizedY: Double
     public var pipNormalizedWidth: Double
     public var pipNormalizedHeight: Double
+    public var pipIsCustomPositioned: Bool
 
     public var canvasMode: CanvasMode
     public var textFontFamily: String
@@ -177,6 +178,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         pipNormalizedY: Double = 0.72,
         pipNormalizedWidth: Double = 0.18,
         pipNormalizedHeight: Double = 0.24,
+        pipIsCustomPositioned: Bool = false,
         canvasMode: CanvasMode = .screenCapture,
         textFontFamily: String = "System Sans",
         textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
@@ -207,6 +209,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pipNormalizedY = min(max(pipNormalizedY, 0.0), 0.95)
         self.pipNormalizedWidth = min(max(pipNormalizedWidth, 0.08), 0.6)
         self.pipNormalizedHeight = min(max(pipNormalizedHeight, 0.08), 0.6)
+        self.pipIsCustomPositioned = pipIsCustomPositioned
         self.canvasMode = canvasMode
         self.textFontFamily = textFontFamily
         self.textFontColorHex = textFontColorHex

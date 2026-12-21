@@ -76,4 +76,47 @@ public enum PiPGeometryMath {
         let h = windowFrame.height / screenFrame.height
         return NormalizedPiPRect(x: x, y: y, width: w, height: h)
     }
+
+    /// Computes the live pixel/point frame of the PiP bubble strictly bounded INSIDE any
+    /// capture container (Custom Region box, App Window frame, or Full Screen display).
+    /// - When `isCustomPositioned == false`, automatically anchors to the bottom-right corner
+    ///   with `margin` inset and dynamically repositions as `containerSize` resizes.
+    /// - When `isCustomPositioned == true`, preserves the user's relative position while
+    ///   strictly clamping so the PiP bubble can NEVER be placed outside `containerSize`.
+    public static func boundedFrame(
+        in containerSize: CGSize,
+        normalized: NormalizedPiPRect,
+        isCustomPositioned: Bool,
+        margin: CGFloat = 16,
+        minSide: CGFloat = 88
+    ) -> CGRect {
+        let maxAllowedSide = max(minSide, min(containerSize.width, containerSize.height) - margin * 2.0)
+        let desiredSide = min(normalized.width * containerSize.width, normalized.height * containerSize.height)
+        let side = min(max(desiredSide, minSide), maxAllowedSide)
+
+        if !isCustomPositioned {
+            let x = max(0, containerSize.width - side - margin)
+            let y = max(0, containerSize.height - side - margin)
+            return CGRect(x: x, y: y, width: side, height: side)
+        }
+
+        let rawX = normalized.x * containerSize.width
+        let rawY = normalized.y * containerSize.height
+        let clampedX = min(max(0, rawX), max(0, containerSize.width - side))
+        let clampedY = min(max(0, rawY), max(0, containerSize.height - side))
+        return CGRect(x: clampedX, y: clampedY, width: side, height: side)
+    }
+
+    /// Clamps a dragged top-left point strictly inside `containerSize` for a bubble of `side`.
+    public static func clampedOrigin(
+        proposedX: CGFloat,
+        proposedY: CGFloat,
+        bubbleSide: CGFloat,
+        containerSize: CGSize
+    ) -> CGPoint {
+        CGPoint(
+            x: min(max(0, proposedX), max(0, containerSize.width - bubbleSide)),
+            y: min(max(0, proposedY), max(0, containerSize.height - bubbleSide))
+        )
+    }
 }

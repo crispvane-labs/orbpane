@@ -339,13 +339,19 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                         width: settings.pipNormalizedWidth,
                         height: settings.pipNormalizedHeight
                     )
-                    let pipRect = PiPExclusionMath.documentExclusionRect(
-                        pipNormalized: norm,
-                        viewportSize: viewportSize,
-                        scrollOffsetY: scrollOffsetY,
-                        textContainerInset: textView.textContainerInset,
-                        padding: 18,
-                        leftAccessoryWidth: includePagingAccessory ? 88 : 0
+                    let bounded = PiPGeometryMath.boundedFrame(
+                        in: viewportSize,
+                        normalized: norm,
+                        isCustomPositioned: settings.pipIsCustomPositioned,
+                        margin: 16,
+                        minSide: 110
+                    )
+                    let leftExtra: CGFloat = includePagingAccessory ? 88 : 0
+                    let pipRect = CGRect(
+                        x: max(0, bounded.origin.x - leftExtra - textView.textContainerInset.width - 18),
+                        y: max(0, scrollOffsetY + bounded.origin.y - textView.textContainerInset.height - 18),
+                        width: bounded.width + leftExtra + 36,
+                        height: bounded.height + 36
                     )
                     switch settings.pipShape {
                     case .circle:

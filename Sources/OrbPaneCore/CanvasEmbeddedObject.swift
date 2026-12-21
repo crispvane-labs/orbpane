@@ -47,6 +47,98 @@ public enum YouTubeURLParser {
     }
 }
 
+public struct YouTubeSearchResult: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let channel: String
+    public let duration: String
+    public let thumbnailURL: URL?
+    public let embedURL: URL
+    public let watchURL: String
+
+    public init(videoID: String, title: String, channel: String, duration: String) {
+        self.id = videoID
+        self.title = title
+        self.channel = channel
+        self.duration = duration
+        self.thumbnailURL = URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
+        self.embedURL = URL(string: "https://www.youtube-nocookie.com/embed/\(videoID)?rel=0&modestbranding=1")!
+        self.watchURL = "https://www.youtube.com/watch?v=\(videoID)"
+    }
+}
+
+public enum YouTubeSearchParser {
+    /// Parses YouTube search results JSON (`ytInitialData` embedded inside YouTube search HTML)
+    /// with zero API key required, returning deduplicated video results.
+    public static func parseResults(fromHTML html: String, limit: Int = 12) -> [YouTubeSearchResult] {
+        guard let jsonData = extractInitialDataJSON(from: html),
+              let root = try? JSONSerialization.jsonObject(with: jsonData) else {
+            return []
+        }
+
+        var results: [YouTubeSearchResult] = []
+        var seenIDs: Set<String> = []
+        collectVideoRenderers(from: root, into: &results, seenIDs: &seenIDs, limit: limit)
+        return results
+    }
+
+    private static func extractInitialDataJSON(from html: String) -> Data? {
+        let markers = ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "]
+        for marker in markers {
+            guard let startRange = html.range(of: marker) else { continue }
+            let tail = html[startRange.upperBound...]
+            guard let endRange = tail.range(of: ";</script>") ?? tail.range(of: ";\n") else { continue }
+            let jsonString = String(tail[..<endRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let data = jsonString.data(using: .utf8) {
+                return data
+            }
+        }
+        return nil
+    }
+
+    private static func collectVideoRenderers(
+        from node: Any,
+        into results: inout [YouTubeSearchResult],
+        seenIDs: inout Set<String>,
+        limit: Int
+    ) {
+        guard results.count < limit else { return }
+        if let dict = node as? [String: Any] {
+            if let vr = dict["videoRenderer"] as? [String: Any],
+               let videoID = vr["videoId"] as? String,
+               videoID.count == 11,
+               !seenIDs.contains(videoID) {
+                let title = extractText(from: vr["title"]) ?? "YouTube Video"
+                let channel = extractText(from: vr["ownerText"]) ?? extractText(from: vr["longBylineText"]) ?? "YouTube"
+                let duration = extractText(from: vr["lengthText"]) ?? ""
+                seenIDs.insert(videoID)
+                results.append(YouTubeSearchResult(videoID: videoID, title: title, channel: channel, duration: duration))
+            }
+            for value in dict.values {
+                collectVideoRenderers(from: value, into: &results, seenIDs: &seenIDs, limit: limit)
+                if results.count >= limit { return }
+            }
+        } else if let arr = node as? [Any] {
+            for item in arr {
+                collectVideoRenderers(from: item, into: &results, seenIDs: &seenIDs, limit: limit)
+                if results.count >= limit { return }
+            }
+        }
+    }
+
+    private static func extractText(from obj: Any?) -> String? {
+        guard let dict = obj as? [String: Any] else { return nil }
+        if let simple = dict["simpleText"] as? String, !simple.isEmpty {
+            return simple
+        }
+        if let runs = dict["runs"] as? [[String: Any]] {
+            let joined = runs.compactMap { $0["text"] as? String }.joined()
+            if !joined.isEmpty { return joined }
+        }
+        return nil
+    }
+}
+
 public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
     public let id: UUID
     public var kind: EmbeddedMediaKind

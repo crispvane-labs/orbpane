@@ -20,6 +20,7 @@ public struct CompositorFrameState: Sendable {
     public let keystrokeHUDOpacity: Double
     public let pipEnabled: Bool
     public let pipNormalizedRect: NormalizedPiPRect
+    public let pipIsCustomPositioned: Bool
     public let pipImageBox: UncheckedCIImageBox?
 
     public init(
@@ -33,6 +34,7 @@ public struct CompositorFrameState: Sendable {
         keystrokeHUDOpacity: Double = 0.0,
         pipEnabled: Bool = false,
         pipNormalizedRect: NormalizedPiPRect = NormalizedPiPRect(x: 0.78, y: 0.72, width: 0.18, height: 0.24),
+        pipIsCustomPositioned: Bool = false,
         pipImageBox: UncheckedCIImageBox? = nil
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
@@ -45,6 +47,7 @@ public struct CompositorFrameState: Sendable {
         self.keystrokeHUDOpacity = keystrokeHUDOpacity
         self.pipEnabled = pipEnabled
         self.pipNormalizedRect = pipNormalizedRect
+        self.pipIsCustomPositioned = pipIsCustomPositioned
         self.pipImageBox = pipImageBox
     }
 }
@@ -100,15 +103,24 @@ public final class FrameCompositor: @unchecked Sendable {
         composed = scaledSource.composited(over: composed)
 
         if state.pipEnabled, let pipCI = state.pipImageBox?.image {
-            let pipRect = PiPGeometryMath.coreImageRect(normalized: state.pipNormalizedRect, videoSize: targetSize)
-            let pipSide = min(pipRect.width, pipRect.height)
+            let margin = max(16, targetSize.height * 0.025)
+            let topLeftBounded = PiPGeometryMath.boundedFrame(
+                in: targetSize,
+                normalized: state.pipNormalizedRect,
+                isCustomPositioned: state.pipIsCustomPositioned,
+                margin: margin,
+                minSide: max(100, targetSize.height * 0.12)
+            )
+            let pipSide = min(topLeftBounded.width, topLeftBounded.height)
+            let ciOriginX = topLeftBounded.origin.x
+            let ciOriginY = max(0, targetSize.height - topLeftBounded.origin.y - pipSide)
             let pipExtent = pipCI.extent
             let pScaleX = pipSide / max(pipExtent.width, 1)
             let pScaleY = pipSide / max(pipExtent.height, 1)
             let positionedPiP = pipCI
                 .transformed(by: CGAffineTransform(translationX: -pipExtent.origin.x, y: -pipExtent.origin.y))
                 .transformed(by: CGAffineTransform(scaleX: pScaleX, y: pScaleY))
-                .transformed(by: CGAffineTransform(translationX: pipRect.origin.x, y: pipRect.origin.y))
+                .transformed(by: CGAffineTransform(translationX: ciOriginX, y: ciOriginY))
             composed = positionedPiP.composited(over: composed).cropped(to: targetBounds)
         }
 

@@ -107,6 +107,26 @@ final class Feature7TextModeTests: XCTestCase {
         XCTAssertEqual(excl.height, 232, accuracy: 0.01)
     }
 
+    func testYouTubeSearchHTMLParserExtractsVideosAndDeduplicates() {
+        let mockHTML = """
+        <html><script>var ytInitialData = {"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[
+            {"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"SwiftUI Screen Recording"}]},"ownerText":{"runs":[{"text":"Dev Channel"}]},"lengthText":{"simpleText":"10:15"}}},
+            {"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Duplicate Entry"}]}}},
+            {"videoRenderer":{"videoId":"abcDEF12345","title":{"simpleText":"macOS Vision Demo"},"longBylineText":{"simpleText":"Apple Tech"},"lengthText":{"simpleText":"04:22"}}}
+        ]}}]}}}}};</script></html>
+        """
+        let results = YouTubeSearchParser.parseResults(fromHTML: mockHTML, limit: 10)
+        XCTAssertEqual(results.count, 2)
+        XCTAssertEqual(results[0].id, "dQw4w9WgXcQ")
+        XCTAssertEqual(results[0].title, "SwiftUI Screen Recording")
+        XCTAssertEqual(results[0].channel, "Dev Channel")
+        XCTAssertEqual(results[0].duration, "10:15")
+        XCTAssertEqual(results[1].id, "abcDEF12345")
+        XCTAssertEqual(results[1].title, "macOS Vision Demo")
+
+        XCTAssertTrue(YouTubeSearchParser.parseResults(fromHTML: "<html>no data</html>").isEmpty)
+    }
+
     func testFontFamilyAndColorPresetsAvailable() {
         XCTAssertTrue(NoteFontFamily.allCases.contains(.systemSans))
         XCTAssertTrue(NoteFontFamily.allCases.contains(.serif))

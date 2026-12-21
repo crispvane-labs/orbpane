@@ -37,6 +37,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var keystrokeHUDOpacity: Double = 0.0
     private var pipEnabled: Bool
     private var pipNormalizedRect: NormalizedPiPRect
+    private var pipIsCustomPositioned: Bool
     private let pipImageProvider: @Sendable () -> CIImage?
 
     init(
@@ -47,6 +48,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         captureGlobalRect: CGRect,
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
+        pipIsCustomPositioned: Bool,
         pipImageProvider: @escaping @Sendable () -> CIImage?
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
@@ -56,6 +58,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.captureGlobalRect = captureGlobalRect
         self.pipEnabled = pipEnabled
         self.pipNormalizedRect = pipNormalizedRect
+        self.pipIsCustomPositioned = pipIsCustomPositioned
         self.pipImageProvider = pipImageProvider
     }
 
@@ -82,10 +85,11 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func updatePiP(enabled: Bool, normalizedRect: NormalizedPiPRect) {
+    func updatePiP(enabled: Bool, normalizedRect: NormalizedPiPRect, isCustomPositioned: Bool) {
         lock.lock()
         pipEnabled = enabled
         pipNormalizedRect = normalizedRect
+        pipIsCustomPositioned = isCustomPositioned
         lock.unlock()
     }
 
@@ -102,6 +106,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let hudOpacity = keystrokeHUDOpacity
         let isPiPEnabled = pipEnabled
         let pipRect = pipNormalizedRect
+        let isCustomPiP = pipIsCustomPositioned
         lock.unlock()
 
         let normalized = PointerCoordinateMapper.normalizedTopLeftPoint(
@@ -120,6 +125,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             keystrokeHUDOpacity: hudOpacity,
             pipEnabled: isPiPEnabled,
             pipNormalizedRect: pipRect,
+            pipIsCustomPositioned: isCustomPiP,
             pipImageBox: pipBox
         )
     }
@@ -245,18 +251,27 @@ public final class ScreenCaptureEngine: ObservableObject {
             width: settings.pipNormalizedWidth,
             height: settings.pipNormalizedHeight
         )
-        activeStateBox?.updatePiP(enabled: settings.pipEnabled, normalizedRect: norm)
+        activeStateBox?.updatePiP(
+            enabled: settings.pipEnabled,
+            normalizedRect: norm,
+            isCustomPositioned: settings.pipIsCustomPositioned
+        )
     }
 
     public func showPiPBubble(settingsStore: AppSettingsStore) async {
         pipEngine.syncConfig(from: settingsStore.settings)
         await pipEngine.start()
         pipWindowController.show(pipEngine: pipEngine, settingsStore: settingsStore) { [weak self] updatedNorm in
+            settingsStore.settings.pipIsCustomPositioned = true
             settingsStore.settings.pipNormalizedX = updatedNorm.x
             settingsStore.settings.pipNormalizedY = updatedNorm.y
             settingsStore.settings.pipNormalizedWidth = updatedNorm.width
             settingsStore.settings.pipNormalizedHeight = updatedNorm.height
-            self?.activeStateBox?.updatePiP(enabled: settingsStore.settings.pipEnabled, normalizedRect: updatedNorm)
+            self?.activeStateBox?.updatePiP(
+                enabled: settingsStore.settings.pipEnabled,
+                normalizedRect: updatedNorm,
+                isCustomPositioned: true
+            )
         }
         isPiPBubbleVisible = pipWindowController.isVisible
     }
@@ -269,12 +284,17 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     public func resetPiPBubblePosition(settingsStore: AppSettingsStore) {
         let defaultNorm = NormalizedPiPRect(x: 0.78, y: 0.72, width: 0.18, height: 0.24)
+        settingsStore.settings.pipIsCustomPositioned = false
         settingsStore.settings.pipNormalizedX = defaultNorm.x
         settingsStore.settings.pipNormalizedY = defaultNorm.y
         settingsStore.settings.pipNormalizedWidth = defaultNorm.width
         settingsStore.settings.pipNormalizedHeight = defaultNorm.height
         pipWindowController.resetFrame(to: defaultNorm)
-        activeStateBox?.updatePiP(enabled: settingsStore.settings.pipEnabled, normalizedRect: defaultNorm)
+        activeStateBox?.updatePiP(
+            enabled: settingsStore.settings.pipEnabled,
+            normalizedRect: defaultNorm,
+            isCustomPositioned: false
+        )
     }
 
     public var formattedElapsedTime: String {
@@ -361,6 +381,8 @@ public final class ScreenCaptureEngine: ObservableObject {
     public func openRegionSelector(settingsStore: AppSettingsStore) {
         regionOverlay.present(
             initialNormalized: settingsStore.settings.customRegion,
+            pipEngine: pipEngine,
+            settingsStore: settingsStore,
             onConfirm: { [weak self] normalized in
                 settingsStore.settings.customRegion = normalized
                 settingsStore.settings.captureMode = .customRegion
@@ -510,6 +532,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 captureGlobalRect: captureGlobalRect,
                 pipEnabled: suppressCompositorPiP ? false : settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
+                pipIsCustomPositioned: settings.pipIsCustomPositioned,
                 pipImageProvider: { engineRef.latestCompositorCIImage() }
             )
             stateBox.updatePointer(

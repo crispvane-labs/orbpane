@@ -11,6 +11,8 @@ public final class RegionSelectionOverlayController {
 
     public func present(
         initialNormalized: NormalizedRegionRect,
+        pipEngine: WebcamPiPEngine,
+        settingsStore: AppSettingsStore,
         onConfirm: @escaping (NormalizedRegionRect) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -28,14 +30,19 @@ public final class RegionSelectionOverlayController {
             win.orderOut(nil)
         }
 
+        if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
+            pipEngine.syncConfig(from: settingsStore.settings)
+            Task { await pipEngine.start() }
+        }
+
         let displayFrame = screen.frame
         let initialTopLeft = CaptureRegionMath.sourceRect(from: initialNormalized, displaySize: displayFrame.size)
         let appKitY = displayFrame.origin.y + (displayFrame.height - initialTopLeft.origin.y - initialTopLeft.height)
         let initialGlobal = NSRect(
             x: displayFrame.origin.x + initialTopLeft.origin.x,
             y: appKitY,
-            width: max(initialTopLeft.width, 260),
-            height: max(initialTopLeft.height, 180)
+            width: max(initialTopLeft.width, 360),
+            height: max(initialTopLeft.height, 260)
         )
 
         let overlayPanel = NSPanel(
@@ -49,10 +56,12 @@ public final class RegionSelectionOverlayController {
         overlayPanel.backgroundColor = .clear
         overlayPanel.hasShadow = false
         overlayPanel.isMovableByWindowBackground = true
-        overlayPanel.minSize = NSSize(width: 240, height: 140)
+        overlayPanel.minSize = NSSize(width: 280, height: 200)
         overlayPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let rootView = RegionFrameOverlayView(
+            pipEngine: pipEngine,
+            settingsStore: settingsStore,
             onConfirm: { [weak self, weak overlayPanel] in
                 guard let overlayPanel else { return }
                 let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: displayFrame)
@@ -91,14 +100,20 @@ public final class RegionSelectionOverlayController {
 
 private struct RegionFrameOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var pipEngine: WebcamPiPEngine
+    @ObservedObject var settingsStore: AppSettingsStore
     let onConfirm: () -> Void
     let onCancel: () -> Void
+
+    @State private var dragStartX: CGFloat?
+    @State private var dragStartY: CGFloat?
+    @State private var resizeStartSide: CGFloat?
 
     var body: some View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
 
         GeometryReader { geo in
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
                         palette.borderColor,
@@ -106,12 +121,13 @@ private struct RegionFrameOverlayView: View {
                     )
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.windowBackground.opacity(0.08))
+                            .fill(palette.windowBackground.opacity(0.06))
                     )
 
-                VStack(spacing: 10) {
-                    Text("Drag or resize edges to set Custom Region")
-                        .font(.system(size: 13, weight: .bold))
+                // Centered Custom Region controls
+                VStack(spacing: 8) {
+                    Text("Drag or resize edges to set Custom Region (\(Int(geo.size.width)) × \(Int(geo.size.height)) pt)")
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.primaryText)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -124,22 +140,123 @@ private struct RegionFrameOverlayView: View {
                                 )
                         )
 
-                    Text("\(Int(geo.size.width)) × \(Int(geo.size.height)) pt")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(palette.windowBackground)
-                        )
-
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         MonochromeButton("Confirm Region", isActive: true, action: onConfirm)
+                        MonochromeButton(
+                            settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
+                            isActive: settingsStore.settings.pipEnabled
+                        ) {
+                            settingsStore.settings.pipEnabled.toggle()
+                            if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
+                                pipEngine.syncConfig(from: settingsStore.settings)
+                                Task { await pipEngine.start() }
+                            }
+                        }
                         MonochromeButton("Cancel", isActive: false, action: onCancel)
                     }
                 }
+                .position(x: geo.size.width / 2.0, y: max(56, geo.size.height * 0.24))
+
+                // Live bounded PiP webcam bubble strictly inside the Custom Region box!
+                // Defaults to bottom-right corner and auto-repositions as the box resizes,
+                // unless the user drags it elsewhere inside the box (never allowed outside).
+                if settingsStore.settings.pipEnabled {
+                    let norm = NormalizedPiPRect(
+                        x: settingsStore.settings.pipNormalizedX,
+                        y: settingsStore.settings.pipNormalizedY,
+                        width: settingsStore.settings.pipNormalizedWidth,
+                        height: settingsStore.settings.pipNormalizedHeight
+                    )
+                    let pipRect = PiPGeometryMath.boundedFrame(
+                        in: geo.size,
+                        normalized: norm,
+                        isCustomPositioned: settingsStore.settings.pipIsCustomPositioned,
+                        margin: 14,
+                        minSide: 84
+                    )
+
+                    ZStack(alignment: .bottomTrailing) {
+                        Group {
+                            if let cg = pipEngine.previewImage {
+                                Image(decorative: cg, scale: 1.0)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFill()
+                            } else {
+                                ZStack {
+                                    if settingsStore.settings.pipShape == .circle {
+                                        Circle()
+                                            .fill(Color.black.opacity(0.9))
+                                            .overlay(Circle().stroke(palette.borderColor, lineWidth: 2))
+                                    } else {
+                                        Rectangle()
+                                            .fill(Color.black.opacity(0.9))
+                                            .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 2))
+                                    }
+                                    Text("PiP")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(Color.white)
+                                }
+                            }
+                        }
+                        .frame(width: pipRect.width, height: pipRect.height)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .named("customRegionBox"))
+                                .onChanged { value in
+                                    if dragStartX == nil {
+                                        dragStartX = pipRect.origin.x
+                                        dragStartY = pipRect.origin.y
+                                    }
+                                    let clamped = PiPGeometryMath.clampedOrigin(
+                                        proposedX: (dragStartX ?? pipRect.origin.x) + value.translation.width,
+                                        proposedY: (dragStartY ?? pipRect.origin.y) + value.translation.height,
+                                        bubbleSide: pipRect.width,
+                                        containerSize: geo.size
+                                    )
+                                    settingsStore.settings.pipIsCustomPositioned = true
+                                    settingsStore.settings.pipNormalizedX = Double(clamped.x / max(geo.size.width, 1))
+                                    settingsStore.settings.pipNormalizedY = Double(clamped.y / max(geo.size.height, 1))
+                                }
+                                .onEnded { _ in
+                                    dragStartX = nil
+                                    dragStartY = nil
+                                }
+                        )
+
+                        Circle()
+                            .fill(palette.buttonBackground)
+                            .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Text("⤢")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(palette.buttonForeground)
+                            )
+                            .contentShape(Circle())
+                            .highPriorityGesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .named("customRegionBox"))
+                                    .onChanged { value in
+                                        if resizeStartSide == nil {
+                                            resizeStartSide = pipRect.width
+                                        }
+                                        let maxSide = max(84, min(geo.size.width, geo.size.height) - 28)
+                                        let delta = max(value.translation.width, value.translation.height)
+                                        let nextSide = min(maxSide, max(84, (resizeStartSide ?? pipRect.width) + delta))
+                                        settingsStore.settings.pipNormalizedWidth = Double(nextSide / max(geo.size.width, 1))
+                                        settingsStore.settings.pipNormalizedHeight = Double(nextSide / max(geo.size.height, 1))
+                                    }
+                                    .onEnded { _ in
+                                        resizeStartSide = nil
+                                    }
+                            )
+                    }
+                    .frame(width: pipRect.width, height: pipRect.height)
+                    .position(x: pipRect.midX, y: pipRect.midY)
+                }
             }
+            .coordinateSpace(name: "customRegionBox")
+            .clipped()
         }
     }
 }

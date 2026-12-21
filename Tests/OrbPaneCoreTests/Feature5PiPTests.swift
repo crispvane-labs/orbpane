@@ -59,4 +59,40 @@ final class Feature5PiPTests: XCTestCase {
             XCTAssertNotNil(RGBAColor(hex: preset.hex))
         }
     }
+
+    func testBoundedPiPAutoBottomRightAndStrictContainerClamping() {
+        let norm = NormalizedPiPRect(x: 0.10, y: 0.10, width: 0.20, height: 0.25)
+
+        // Default (not custom positioned): anchors to bottom-right and tracks container resizes
+        let largeBox = PiPGeometryMath.boundedFrame(
+            in: CGSize(width: 1000, height: 600),
+            normalized: norm,
+            isCustomPositioned: false,
+            margin: 16,
+            minSide: 84
+        )
+        XCTAssertEqual(largeBox.maxX, 984, accuracy: 0.5)
+        XCTAssertEqual(largeBox.maxY, 584, accuracy: 0.5)
+
+        let smallerBox = PiPGeometryMath.boundedFrame(
+            in: CGSize(width: 400, height: 300),
+            normalized: norm,
+            isCustomPositioned: false,
+            margin: 16,
+            minSide: 84
+        )
+        XCTAssertEqual(smallerBox.maxX, 384, accuracy: 0.5)
+        XCTAssertEqual(smallerBox.maxY, 284, accuracy: 0.5)
+        XCTAssertLessThan(smallerBox.origin.x, largeBox.origin.x)
+
+        // Custom positioned: strictly clamped inside container (never allowed outside)
+        let clamped = PiPGeometryMath.clampedOrigin(
+            proposedX: 9999,
+            proposedY: -50,
+            bubbleSide: 120,
+            containerSize: CGSize(width: 500, height: 400)
+        )
+        XCTAssertEqual(clamped.x, 380, accuracy: 0.01)
+        XCTAssertEqual(clamped.y, 0, accuracy: 0.01)
+    }
 }

@@ -169,6 +169,9 @@ public struct MainRecorderView: View {
                             isActive: settingsStore.settings.captureMode == mode
                         ) {
                             settingsStore.settings.captureMode = mode
+                            if mode == .customRegion {
+                                captureEngine.openRegionSelector(settingsStore: settingsStore)
+                            }
                         }
                     }
                 }
@@ -411,17 +414,7 @@ public struct MainRecorderView: View {
                         captureEngine.syncPiPConfig(from: settingsStore.settings)
                     }
 
-                    if captureEngine.isPiPBubbleVisible {
-                        MonochromeButton("Hide Live Bubble", isActive: true) {
-                            captureEngine.hidePiPBubble()
-                        }
-                    } else {
-                        MonochromeButton("Show Live Bubble", isActive: false) {
-                            Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
-                        }
-                    }
-
-                    MonochromeButton("Reset Bubble Position", isActive: false) {
+                    MonochromeButton("Reset Bubble to Bottom-Right", isActive: false) {
                         captureEngine.resetPiPBubblePosition(settingsStore: settingsStore)
                     }
                 }
@@ -469,7 +462,7 @@ public struct MainRecorderView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.primaryText)
                 } else {
-                    Text("Drag the floating bubble anywhere on screen and drag its corners to resize. Transparent mode uses on-device Apple Vision person segmentation (face & body only).")
+                    Text("PiP stays bounded inside your active Custom Region, App Window, Full Screen, or Studio Canvas (auto-anchored at bottom-right unless repositioned inside the bounds). Transparent mode uses on-device Apple Vision person segmentation.")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
                 }
