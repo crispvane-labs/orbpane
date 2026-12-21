@@ -32,6 +32,7 @@ public struct MainRecorderView: View {
                 captureModeSection(palette: palette)
                 resolutionSection(palette: palette)
                 virtualPointerSection(palette: palette)
+                keystrokeHUDSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
                 canvasModeSection(palette: palette)
                 appearanceQuickSection(palette: palette)
@@ -307,6 +308,47 @@ public struct MainRecorderView: View {
         }
     }
 
+    private func keystrokeHUDSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Keyboard Shortcut HUD (Contrasting Pop-Up — Auto-Fades After 2 Seconds)", palette: palette) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    MonochromeButton(
+                        settingsStore.settings.keystrokeHUDEnabled ? "2s Keystroke HUD On" : "2s Keystroke HUD Off",
+                        isActive: settingsStore.settings.keystrokeHUDEnabled
+                    ) {
+                        settingsStore.settings.keystrokeHUDEnabled.toggle()
+                        captureEngine.syncKeystrokeHUDEnabled(
+                            settingsStore.settings.keystrokeHUDEnabled,
+                            fadeSeconds: settingsStore.settings.keystrokeHUDFadeSeconds
+                        )
+                    }
+
+                    MonochromeButton("Test Shortcut Pop-Up (⌘ ⇧ 4)", isActive: false) {
+                        captureEngine.triggerTestKeystrokeBadge(
+                            tokens: ["⌘", "⇧", "4"],
+                            fadeSeconds: settingsStore.settings.keystrokeHUDFadeSeconds
+                        )
+                    }
+
+                    if !captureEngine.hasGlobalKeystrokeAccess {
+                        MonochromeButton("Enable Global Input Monitoring", isActive: false) {
+                            captureEngine.requestGlobalKeystrokeAccess()
+                            captureEngine.openInputMonitoringSettings()
+                        }
+                    }
+                }
+
+                Text(
+                    captureEngine.hasGlobalKeystrokeAccess
+                        ? "Global shortcut detection active across all apps (ephemeral 2.0 s visual HUD — zero keystroke logging)."
+                        : "Local OrbPane shortcuts active. To show shortcuts typed in other apps, enable OrbPane under System Settings → Privacy & Security → Input Monitoring."
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(palette.secondaryText)
+            }
+        }
+    }
+
     private func audioAndOverlaySection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Audio & Overlays", palette: palette) {
             VStack(alignment: .leading, spacing: 10) {
@@ -335,6 +377,10 @@ public struct MainRecorderView: View {
                         isActive: settingsStore.settings.keystrokeHUDEnabled
                     ) {
                         settingsStore.settings.keystrokeHUDEnabled.toggle()
+                        captureEngine.syncKeystrokeHUDEnabled(
+                            settingsStore.settings.keystrokeHUDEnabled,
+                            fadeSeconds: settingsStore.settings.keystrokeHUDFadeSeconds
+                        )
                     }
                 }
 

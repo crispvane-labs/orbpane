@@ -32,6 +32,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var captureGlobalRect: CGRect
     private var mouseGlobalLocation: CGPoint = .zero
     private var isMousePressed: Bool = false
+    private var keystrokeHUDTokens: [String] = []
+    private var keystrokeHUDOpacity: Double = 0.0
 
     init(
         virtualPointerEnabled: Bool,
@@ -60,6 +62,13 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    func updateKeystrokeHUD(tokens: [String], opacity: Double) {
+        lock.lock()
+        keystrokeHUDTokens = tokens
+        keystrokeHUDOpacity = opacity
+        lock.unlock()
+    }
+
     func snapshot() -> CompositorFrameState {
         lock.lock()
         let enabled = virtualPointerEnabled
@@ -68,6 +77,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let captureRect = captureGlobalRect
         let mouseLoc = mouseGlobalLocation
         let pressed = isMousePressed
+        let hudTokens = keystrokeHUDTokens
+        let hudOpacity = keystrokeHUDOpacity
         lock.unlock()
 
         let normalized = PointerCoordinateMapper.normalizedTopLeftPoint(
@@ -79,7 +90,9 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             virtualPointerScale: scale,
             virtualPointerColorHex: colorHex,
             normalizedPointerTopLeft: normalized,
-            isMousePressed: pressed
+            isMousePressed: pressed,
+            keystrokeHUDTokens: hudTokens,
+            keystrokeHUDOpacity: hudOpacity
         )
     }
 }
@@ -130,9 +143,16 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var lastRecordedURL: URL?
     @Published public private(set) var outputFolderURL: URL?
+    @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
 
     private let bookmarkStore = OutputFolderBookmarkStore()
     private let regionOverlay = RegionSelectionOverlayController()
+    private let keystrokeMonitor = DualChannelKeystrokeMonitor()
+    private let keystrokeOverlay = KeystrokeHUDOverlayController()
+    private var keystrokeHUDState = KeystrokeHUDState()
+    private var keystrokeFadeDuration: TimeInterval = 2.0
+    private var keystrokeHUDEnabled: Bool = true
+    private var previewHUDTimer: Timer?
 
     private var rawDisplays: [SCDisplay] = []
     private var rawWindows: [SCWindow] = []
@@ -149,6 +169,37 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     public init() {
         self.outputFolderURL = bookmarkStore.resolveFolderURL()
+        self.hasGlobalKeystrokeAccess = keystrokeMonitor.hasGlobalAccess
+    }
+
+    public func refreshKeystrokeAccessStatus() {
+        hasGlobalKeystrokeAccess = keystrokeMonitor.hasGlobalAccess
+    }
+
+    public func requestGlobalKeystrokeAccess() {
+        _ = keystrokeMonitor.requestGlobalAccessIfNeeded()
+        hasGlobalKeystrokeAccess = keystrokeMonitor.hasGlobalAccess
+    }
+
+    public func openInputMonitoringSettings() {
+        keystrokeMonitor.openInputMonitoringSettings()
+    }
+
+    public func syncKeystrokeHUDEnabled(_ enabled: Bool, fadeSeconds: Double = 2.0) {
+        keystrokeHUDEnabled = enabled
+        keystrokeFadeDuration = fadeSeconds
+        if !enabled {
+            keystrokeHUDState = KeystrokeHUDState()
+            keystrokeOverlay.hide()
+            activeStateBox?.updateKeystrokeHUD(tokens: [], opacity: 0.0)
+        }
+    }
+
+    public func triggerTestKeystrokeBadge(tokens: [String] = ["⌘", "⇧", "4"], fadeSeconds: Double = 2.0) {
+        keystrokeFadeDuration = fadeSeconds
+        keystrokeHUDState.record(tokens: tokens, at: Date().timeIntervalSinceReferenceDate, duration: fadeSeconds)
+        tickKeystrokeHUD()
+        startPreviewHUDTimerIfNeeded()
     }
 
     public var formattedElapsedTime: String {
@@ -373,9 +424,14 @@ public final class ScreenCaptureEngine: ObservableObject {
             self.activeStateBox = stateBox
             self.activeBridge = bridge
             self.activeStream = stream
+            self.keystrokeHUDEnabled = settings.keystrokeHUDEnabled
+            self.keystrokeFadeDuration = settings.keystrokeHUDFadeSeconds
             self.isRecording = true
             self.elapsedSeconds = 0
             self.statusMessage = "Recording \(settings.captureMode.displayTitle) at \(settings.youtubeResolution.displayTitle)…"
+            if settings.keystrokeHUDEnabled {
+                startKeystrokeMonitoring()
+            }
             startTimers()
         } catch {
             releaseScopedFolder()
@@ -387,6 +443,9 @@ public final class ScreenCaptureEngine: ObservableObject {
     public func stopRecording() async {
         guard isRecording || activeStream != nil else { return }
         stopTimers()
+        keystrokeMonitor.stop()
+        keystrokeOverlay.hide()
+        keystrokeHUDState = KeystrokeHUDState()
         isRecording = false
         statusMessage = "Finalizing YouTube MP4…"
 
@@ -461,10 +520,50 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
         pointerPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.activeStateBox?.updatePointer(
+                guard let self else { return }
+                self.activeStateBox?.updatePointer(
                     location: NSEvent.mouseLocation,
                     isPressed: NSEvent.pressedMouseButtons != 0
                 )
+                self.tickKeystrokeHUD()
+            }
+        }
+    }
+
+    private func startKeystrokeMonitoring() {
+        hasGlobalKeystrokeAccess = keystrokeMonitor.hasGlobalAccess
+        keystrokeMonitor.start { [weak self] tokens in
+            guard let self, self.keystrokeHUDEnabled else { return }
+            self.keystrokeHUDState.record(
+                tokens: tokens,
+                at: Date().timeIntervalSinceReferenceDate,
+                duration: self.keystrokeFadeDuration
+            )
+            self.tickKeystrokeHUD()
+        }
+    }
+
+    private func tickKeystrokeHUD() {
+        let now = Date().timeIntervalSinceReferenceDate
+        keystrokeHUDState.pruneIfExpired(at: now)
+        if let snap = keystrokeHUDState.renderSnapshot(at: now) {
+            activeStateBox?.updateKeystrokeHUD(tokens: snap.tokens, opacity: snap.opacity)
+            keystrokeOverlay.update(tokens: snap.tokens, opacity: snap.opacity)
+        } else {
+            activeStateBox?.updateKeystrokeHUD(tokens: [], opacity: 0.0)
+            keystrokeOverlay.hide()
+            if !isRecording {
+                previewHUDTimer?.invalidate()
+                previewHUDTimer = nil
+            }
+        }
+    }
+
+    private func startPreviewHUDTimerIfNeeded() {
+        guard !isRecording, previewHUDTimer == nil else { return }
+        previewHUDTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tickKeystrokeHUD()
             }
         }
     }

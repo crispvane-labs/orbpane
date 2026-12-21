@@ -10,33 +10,45 @@ public struct CompositorFrameState: Sendable {
     public let virtualPointerColorHex: String
     public let normalizedPointerTopLeft: CGPoint?
     public let isMousePressed: Bool
+    public let keystrokeHUDTokens: [String]
+    public let keystrokeHUDOpacity: Double
 
     public init(
         virtualPointerEnabled: Bool,
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
         normalizedPointerTopLeft: CGPoint?,
-        isMousePressed: Bool
+        isMousePressed: Bool,
+        keystrokeHUDTokens: [String] = [],
+        keystrokeHUDOpacity: Double = 0.0
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
         self.normalizedPointerTopLeft = normalizedPointerTopLeft
         self.isMousePressed = isMousePressed
+        self.keystrokeHUDTokens = keystrokeHUDTokens
+        self.keystrokeHUDOpacity = keystrokeHUDOpacity
     }
 }
 
 public final class FrameCompositor: @unchecked Sendable {
     private let ciContext: CIContext
     private let cursorRenderer: VirtualCursorRenderer
+    private let keystrokeRenderer: KeystrokeHUDRenderer
     private let targetSize: CGSize
 
-    public init(targetSize: CGSize, cursorRenderer: VirtualCursorRenderer = VirtualCursorRenderer()) {
+    public init(
+        targetSize: CGSize,
+        cursorRenderer: VirtualCursorRenderer = VirtualCursorRenderer(),
+        keystrokeRenderer: KeystrokeHUDRenderer = KeystrokeHUDRenderer()
+    ) {
         self.ciContext = CIContext(options: [
             .useSoftwareRenderer: false,
             .cacheIntermediates: false
         ])
         self.cursorRenderer = cursorRenderer
+        self.keystrokeRenderer = keystrokeRenderer
         self.targetSize = targetSize
     }
 
@@ -91,6 +103,21 @@ public final class FrameCompositor: @unchecked Sendable {
                     )
                 )
                 composed = translatedCursor.composited(over: composed).cropped(to: targetBounds)
+            }
+        }
+
+        if !state.keystrokeHUDTokens.isEmpty, state.keystrokeHUDOpacity > 0.01 {
+            let hudScale = max(0.7, targetSize.height / 1080.0)
+            if let badge = keystrokeRenderer.badgeCIImage(
+                tokens: state.keystrokeHUDTokens,
+                scaleFactor: hudScale,
+                opacity: state.keystrokeHUDOpacity
+            ) {
+                let badgeSize = badge.extent.size
+                let originX = (targetSize.width - badgeSize.width) / 2.0
+                let originY = 48.0 * hudScale
+                let positioned = badge.transformed(by: CGAffineTransform(translationX: originX, y: originY))
+                composed = positioned.composited(over: composed).cropped(to: targetBounds)
             }
         }
 
