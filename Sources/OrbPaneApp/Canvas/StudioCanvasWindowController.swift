@@ -470,6 +470,7 @@ private struct StudioCanvasRootView: View {
                                         scrollOffsetY: 0,
                                         canvasSize: slideStageSize,
                                         clampVerticallyToCanvas: true,
+                                        isRecording: captureEngine.isRecording,
                                         image: mediaController.slideHighResImages[obj.id],
                                         player: mediaController.slideVideoPlayers[obj.id],
                                         onUpdateFrame: { x, y, w, h in
@@ -510,6 +511,7 @@ private struct StudioCanvasRootView: View {
                                 scrollOffsetY: noteController.scrollOffsetY,
                                 canvasSize: geo.size,
                                 clampVerticallyToCanvas: false,
+                                isRecording: captureEngine.isRecording,
                                 image: noteController.highResImages[obj.id],
                                 player: noteController.videoPlayers[obj.id],
                                 onUpdateFrame: { x, y, w, h in
@@ -955,6 +957,7 @@ private struct DraggableEmbeddedObjectView: View {
     let scrollOffsetY: CGFloat
     let canvasSize: CGSize
     let clampVerticallyToCanvas: Bool
+    let isRecording: Bool
     let image: NSImage?
     let player: AVPlayer?
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
@@ -973,139 +976,186 @@ private struct DraggableEmbeddedObjectView: View {
     @State private var rotateStartAngle: Double?
     @State private var rotateInitialDegrees: Double?
     @State private var isPlayingLocalVideo: Bool = false
+    @State private var isHovered: Bool = false
+
+    private var isFramelessVector: Bool {
+        switch object.kind {
+        case .shape, .arrow, .line: return true
+        default: return false
+        }
+    }
 
     var body: some View {
         let screenY = object.docY - scrollOffsetY
         let centerX = object.docX + object.width / 2.0
         let centerY = screenY + object.height / 2.0
+        let showVectorHandles = !isRecording && (isHovered || dragStartDocX != nil || resizeStartW != nil || rotateStartAngle != nil)
 
         ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                // Crisp drag handle bar (click & hold anywhere on bar or image to move!)
-                HStack(spacing: 6) {
-                    Text(headerTitle)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                        .lineLimit(1)
-                    Spacer()
-                    if case .video = object.kind, let player {
-                        Button(isPlayingLocalVideo ? "Pause" : "Play") {
-                            if isPlayingLocalVideo {
-                                player.pause()
-                            } else {
-                                player.play()
+            if isFramelessVector {
+                // Pure frameless Shape / Arrow / Line: zero background, zero header bar, zero outer box outline
+                mediaBody
+                    .frame(width: object.width, height: object.height)
+                    .background(Color.clear)
+            } else {
+                VStack(spacing: 0) {
+                    // Crisp drag handle bar (click & hold anywhere on bar or image to move!)
+                    HStack(spacing: 6) {
+                        Text(headerTitle)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                            .lineLimit(1)
+                        Spacer()
+                        if case .video = object.kind, let player {
+                            Button(isPlayingLocalVideo ? "Pause" : "Play") {
+                                if isPlayingLocalVideo {
+                                    player.pause()
+                                } else {
+                                    player.play()
+                                }
+                                isPlayingLocalVideo.toggle()
                             }
-                            isPlayingLocalVideo.toggle()
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                        }
+                        Button("↺") {
+                            onUpdateRotation(object.rotationDegrees - 15.0)
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                    }
-                    Button("↺") {
-                        onUpdateRotation(object.rotationDegrees - 15.0)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(palette.buttonForeground)
-                    .help("Rotate counter-clockwise 15°")
-
-                    Button("↻") {
-                        onUpdateRotation(object.rotationDegrees + 15.0)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(palette.buttonForeground)
-                    .help("Rotate clockwise 15°")
-
-                    Button("×") {
-                        onRemove()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(palette.buttonForeground)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(palette.buttonBackground)
-                .contentShape(Rectangle())
-                .highPriorityGesture(moveGesture)
-
-                // Media content upscaled to highest possible quality
-                mediaBody
-                    .frame(width: object.width, height: max(60, object.height - 24))
-                    .clipped()
-            }
-            .frame(width: object.width, height: object.height)
-            .background(palette.windowBackground)
-            .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1.5))
-
-            // Bottom-left 360° free-rotation handle (drag clockwise or counter-clockwise; double-click to reset to 0°)
-            Circle()
-                .fill(palette.buttonBackground)
-                .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
-                .frame(width: 24, height: 24)
-                .overlay(
-                    Text("↻")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.buttonForeground)
-                )
-                .contentShape(Circle())
-                .onTapGesture(count: 2) {
-                    onUpdateRotation(0)
-                }
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
-                        .onChanged { value in
-                            let objCenter = CGPoint(x: centerX, y: centerY)
-                            let currentAngle = CanvasRotationMath.angleDegrees(from: objCenter, to: value.location)
-                            if rotateStartAngle == nil {
-                                rotateStartAngle = currentAngle
-                                rotateInitialDegrees = object.rotationDegrees
-                            }
-                            let delta = currentAngle - (rotateStartAngle ?? currentAngle)
-                            onUpdateRotation((rotateInitialDegrees ?? object.rotationDegrees) + delta)
-                        }
-                        .onEnded { _ in
-                            rotateStartAngle = nil
-                            rotateInitialDegrees = nil
-                        }
-                )
-                .help("Drag clockwise or counter-clockwise to rotate 360° (double-click to reset)")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .help("Rotate counter-clockwise 15°")
 
-            // Corner resize handle (upscales smoothly while keeping aspect ratio)
-            Circle()
-                .fill(palette.buttonBackground)
-                .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
-                .frame(width: 24, height: 24)
-                .overlay(
-                    Text("⤢")
-                        .font(.system(size: 11, weight: .bold))
+                        Button("↻") {
+                            onUpdateRotation(object.rotationDegrees + 15.0)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.buttonForeground)
-                )
-                .contentShape(Circle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
-                        .onChanged { value in
-                            if resizeStartW == nil {
-                                resizeStartW = object.width
-                                resizeStartH = object.height
+                        .help("Rotate clockwise 15°")
+
+                        Button("×") {
+                            onRemove()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(palette.buttonBackground)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(moveGesture)
+
+                    // Media content upscaled to highest possible quality
+                    mediaBody
+                        .frame(width: object.width, height: max(60, object.height - 24))
+                        .clipped()
+                }
+                .frame(width: object.width, height: object.height)
+                .background(palette.windowBackground)
+                .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1.5))
+            }
+
+            // Frameless vector delete button (top-right, visible on hover only and hidden during recording)
+            if isFramelessVector && showVectorHandles {
+                Button {
+                    onRemove()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                            .frame(width: 22, height: 22)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Delete object")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+
+            // Bottom-left 360° free-rotation handle (drag clockwise or counter-clockwise; double-click to reset to 0°)
+            if !isFramelessVector || showVectorHandles {
+                Circle()
+                    .fill(palette.buttonBackground)
+                    .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Text("↻")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                    )
+                    .contentShape(Circle())
+                    .onTapGesture(count: 2) {
+                        onUpdateRotation(0)
+                    }
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+                            .onChanged { value in
+                                let objCenter = CGPoint(x: centerX, y: centerY)
+                                let currentAngle = CanvasRotationMath.angleDegrees(from: objCenter, to: value.location)
+                                if rotateStartAngle == nil {
+                                    rotateStartAngle = currentAngle
+                                    rotateInitialDegrees = object.rotationDegrees
+                                }
+                                let delta = currentAngle - (rotateStartAngle ?? currentAngle)
+                                onUpdateRotation((rotateInitialDegrees ?? object.rotationDegrees) + delta)
                             }
-                            let baseW = resizeStartW ?? object.width
-                            let baseH = resizeStartH ?? object.height
-                            let ratio = baseH / max(baseW, 1)
-                            let nextW = min(max(baseW + value.translation.width, 160), max(200, canvasSize.width - object.docX))
-                            let maxH = clampVerticallyToCanvas ? max(110, canvasSize.height - object.docY) : 720
-                            let nextH = min(max(nextW * ratio, 110), maxH)
-                            onUpdateFrame(object.docX, object.docY, nextW, nextH)
-                        }
-                        .onEnded { _ in
-                            resizeStartW = nil
-                            resizeStartH = nil
-                        }
-                )
+                            .onEnded { _ in
+                                rotateStartAngle = nil
+                                rotateInitialDegrees = nil
+                            }
+                    )
+                    .help("Drag clockwise or counter-clockwise to rotate 360° (double-click to reset)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+
+            // Corner resize handle (free width & height resize for frameless shapes/arrows/lines, aspect-preserving for media)
+            if !isFramelessVector || showVectorHandles {
+                Circle()
+                    .fill(palette.buttonBackground)
+                    .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Text("⤢")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                    )
+                    .contentShape(Circle())
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+                            .onChanged { value in
+                                if resizeStartW == nil {
+                                    resizeStartW = object.width
+                                    resizeStartH = object.height
+                                }
+                                let baseW = resizeStartW ?? object.width
+                                let baseH = resizeStartH ?? object.height
+                                let nextW = min(max(baseW + value.translation.width, 140), max(200, canvasSize.width - object.docX))
+                                let maxH = clampVerticallyToCanvas ? max(100, canvasSize.height - object.docY) : 720
+                                let nextH: CGFloat
+                                if isFramelessVector {
+                                    nextH = min(max(baseH + value.translation.height, 100), maxH)
+                                } else {
+                                    let ratio = baseH / max(baseW, 1)
+                                    nextH = min(max(nextW * ratio, 110), maxH)
+                                }
+                                onUpdateFrame(object.docX, object.docY, nextW, nextH)
+                            }
+                            .onEnded { _ in
+                                resizeStartW = nil
+                                resizeStartH = nil
+                            }
+                    )
+            }
         }
         .frame(width: object.width, height: object.height)
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .rotationEffect(.degrees(object.rotationDegrees))
         .position(x: centerX, y: centerY)
     }
@@ -1159,7 +1209,7 @@ private struct DraggableEmbeddedObjectView: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(moveGesture)
         case .shape(let kind, let text):
-            let bodySize = CGSize(width: object.width, height: max(60, object.height - 24))
+            let bodySize = CGSize(width: object.width, height: object.height)
             let cavity = kind.textCavityRect(in: bodySize)
             ZStack(alignment: .topLeading) {
                 CanvasVectorShapeView(kind: kind, color: palette.primaryText)
