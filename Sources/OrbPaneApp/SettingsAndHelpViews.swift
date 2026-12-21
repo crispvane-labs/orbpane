@@ -305,10 +305,10 @@ public struct SettingsWindowView: View {
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(palette.primaryText)
                         Spacer()
-                        MonochromeButton("Reset Default Shortcuts", isActive: false) {
+                        MonochromeButton("Clear All Shortcuts", isActive: false) {
                             shortcutRecorder.stopCapture()
                             settingsStore.settings.shortcutMappings.resetToDefaults()
-                            shortcutRecorder.statusMessage = "Default shortcuts restored."
+                            shortcutRecorder.statusMessage = "All shortcuts cleared (default: no shortcuts assigned)."
                         }
                     }
 

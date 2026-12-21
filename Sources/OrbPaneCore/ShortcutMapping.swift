@@ -7,6 +7,8 @@ public enum OrbPaneShortcutAction: String, Codable, CaseIterable, Identifiable, 
     case toggleVirtualPointer
     case toggleKeystrokeHUD
     case openStudioCanvas
+    case notePagePrevious
+    case notePageNext
 
     public var id: String { rawValue }
 
@@ -18,6 +20,8 @@ public enum OrbPaneShortcutAction: String, Codable, CaseIterable, Identifiable, 
         case .toggleVirtualPointer: return "Toggle Virtual Mouse Pointer"
         case .toggleKeystrokeHUD: return "Toggle 2s Keystroke HUD"
         case .openStudioCanvas: return "Open Studio Canvas"
+        case .notePagePrevious: return "Note / Text Mode: Previous Page (Page Up)"
+        case .notePageNext: return "Note / Text Mode: Next Page (Page Down)"
         }
     }
 }
@@ -59,16 +63,9 @@ public struct ShortcutMappingTable: Codable, Equatable, Sendable {
         self.bindings = bindings
     }
 
+    /// Default master settings: NO shortcut keys assigned until the user explicitly maps them.
     public static var defaultBindings: [String: ShortcutBinding] {
-        let cmdShift: KeystrokeModifiers = [.command, .shift]
-        return [
-            OrbPaneShortcutAction.startStopRecording.rawValue: ShortcutBinding(keyCode: 15, keyLabel: "R", modifiers: cmdShift),
-            OrbPaneShortcutAction.selectCustomRegion.rawValue: ShortcutBinding(keyCode: 21, keyLabel: "4", modifiers: cmdShift),
-            OrbPaneShortcutAction.togglePiPBubble.rawValue: ShortcutBinding(keyCode: 35, keyLabel: "P", modifiers: cmdShift),
-            OrbPaneShortcutAction.toggleVirtualPointer.rawValue: ShortcutBinding(keyCode: 46, keyLabel: "M", modifiers: cmdShift),
-            OrbPaneShortcutAction.toggleKeystrokeHUD.rawValue: ShortcutBinding(keyCode: 40, keyLabel: "K", modifiers: cmdShift),
-            OrbPaneShortcutAction.openStudioCanvas.rawValue: ShortcutBinding(keyCode: 8, keyLabel: "C", modifiers: cmdShift)
-        ]
+        [:]
     }
 
     public func binding(for action: OrbPaneShortcutAction) -> ShortcutBinding? {

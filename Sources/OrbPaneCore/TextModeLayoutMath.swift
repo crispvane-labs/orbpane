@@ -81,21 +81,54 @@ public enum PiPExclusionMath {
         viewportSize: CGSize,
         scrollOffsetY: CGFloat,
         textContainerInset: CGSize = CGSize(width: 24, height: 24),
-        padding: CGFloat = 16
+        padding: CGFloat = 16,
+        leftAccessoryWidth: CGFloat = 0
     ) -> CGRect {
         let bubbleSide = min(pipNormalized.width * viewportSize.width, pipNormalized.height * viewportSize.height)
         let bubbleX = pipNormalized.x * viewportSize.width
         let bubbleYInViewport = pipNormalized.y * viewportSize.height
 
-        let docX = bubbleX - textContainerInset.width - padding
+        let docX = bubbleX - leftAccessoryWidth - textContainerInset.width - padding
         let docY = scrollOffsetY + bubbleYInViewport - textContainerInset.height - padding
-        let docSide = bubbleSide + padding * 2.0
+        let docWidth = bubbleSide + leftAccessoryWidth + padding * 2.0
+        let docHeight = bubbleSide + padding * 2.0
 
         return CGRect(
             x: max(0, docX),
             y: max(0, docY),
-            width: max(0, docSide),
-            height: max(0, docSide)
+            width: max(0, docWidth),
+            height: max(0, docHeight)
         )
+    }
+}
+
+public enum NotePageScrollMath {
+    /// Computes the next vertical scroll offset (Page Down) with a safe line-preserving
+    /// overlap margin so no text line is ever clipped, skipped, or hidden between pages.
+    public static func nextPageOffsetY(
+        currentOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        documentHeight: CGFloat,
+        overlapMargin: CGFloat = 56
+    ) -> CGFloat {
+        let maxOffset = max(0, documentHeight - viewportHeight)
+        guard maxOffset > 0, viewportHeight > 0 else { return 0 }
+        let safeOverlap = min(max(overlapMargin, 24), viewportHeight * 0.35)
+        let step = max(40, viewportHeight - safeOverlap)
+        return min(maxOffset, max(0, currentOffsetY) + step)
+    }
+
+    /// Computes the previous vertical scroll offset (Page Up) with the same safe overlap margin.
+    public static func previousPageOffsetY(
+        currentOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        documentHeight: CGFloat,
+        overlapMargin: CGFloat = 56
+    ) -> CGFloat {
+        let maxOffset = max(0, documentHeight - viewportHeight)
+        guard maxOffset > 0, viewportHeight > 0 else { return 0 }
+        let safeOverlap = min(max(overlapMargin, 24), viewportHeight * 0.35)
+        let step = max(40, viewportHeight - safeOverlap)
+        return max(0, min(maxOffset, currentOffsetY) - step)
     }
 }

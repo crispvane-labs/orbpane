@@ -85,6 +85,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         case .openStudioCanvas:
             showStudioCanvasWindow()
+        case .notePagePrevious:
+            studioCanvasController.noteController.pageUp()
+        case .notePageNext:
+            studioCanvasController.noteController.pageDown()
         }
         return true
     }

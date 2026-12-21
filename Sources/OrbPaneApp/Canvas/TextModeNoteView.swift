@@ -56,6 +56,46 @@ public final class NoteCanvasController: ObservableObject {
     }
 
     @MainActor
+    public func pageUp() {
+        scrollByPage(direction: -1)
+    }
+
+    @MainActor
+    public func pageDown() {
+        scrollByPage(direction: 1)
+    }
+
+    @MainActor
+    private func scrollByPage(direction: Int) {
+        guard let scrollView, let documentView = scrollView.documentView else { return }
+        let viewportHeight = scrollView.contentView.bounds.height
+        let documentHeight = max(documentView.frame.height, viewportHeight)
+        let currentY = scrollView.contentView.bounds.origin.y
+        let overlap = max(48, currentFontSize * 1.6)
+
+        let targetY: CGFloat
+        if direction > 0 {
+            targetY = NotePageScrollMath.nextPageOffsetY(
+                currentOffsetY: currentY,
+                viewportHeight: viewportHeight,
+                documentHeight: documentHeight,
+                overlapMargin: overlap
+            )
+        } else {
+            targetY = NotePageScrollMath.previousPageOffsetY(
+                currentOffsetY: currentY,
+                viewportHeight: viewportHeight,
+                documentHeight: documentHeight,
+                overlapMargin: overlap
+            )
+        }
+
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        refreshExclusionAndFont?()
+    }
+
+    @MainActor
     private func insertInlineImage(_ image: NSImage) {
         guard let tv = textView else { return }
         let maxDim: CGFloat = 340
@@ -278,12 +318,13 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                     viewportSize: viewportSize,
                     scrollOffsetY: scrollOffsetY,
                     textContainerInset: textView.textContainerInset,
-                    padding: 18
+                    padding: 18,
+                    leftAccessoryWidth: 88
                 )
                 let path: NSBezierPath
                 switch settings.pipShape {
                 case .circle:
-                    path = NSBezierPath(ovalIn: exclusionRect)
+                    path = NSBezierPath(roundedRect: exclusionRect, xRadius: 16, yRadius: 16)
                 case .roundedRectangle:
                     path = NSBezierPath(rect: exclusionRect)
                 }

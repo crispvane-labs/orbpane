@@ -261,91 +261,110 @@ private struct StudioCanvasRootView: View {
 
     private func pinnedPiPBubble(in canvasSize: CGSize, palette: MonochromePalette) -> some View {
         let side = max(120, min(settingsStore.settings.pipNormalizedWidth * canvasSize.width, settingsStore.settings.pipNormalizedHeight * canvasSize.height))
-        let posX = min(max(0, settingsStore.settings.pipNormalizedX * canvasSize.width), max(0, canvasSize.width - side))
+        let showPagingControls = (settingsStore.settings.canvasMode == .textMode)
+        let accessoryWidth: CGFloat = showPagingControls ? 84 : 0
+        let totalWidth = side + accessoryWidth
+        let bubbleX = min(max(accessoryWidth, settingsStore.settings.pipNormalizedX * canvasSize.width), max(accessoryWidth, canvasSize.width - side))
+        let groupX = max(0, bubbleX - accessoryWidth)
         let posY = min(max(0, settingsStore.settings.pipNormalizedY * canvasSize.height), max(0, canvasSize.height - side))
 
-        return ZStack(alignment: .bottomTrailing) {
-            Group {
-                if let cg = captureEngine.pipEngine.previewImage {
-                    Image(decorative: cg, scale: 1.0)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        if settingsStore.settings.pipShape == .circle {
-                            Circle()
-                                .fill(Color.black.opacity(0.9))
-                                .overlay(Circle().stroke(palette.borderColor, lineWidth: 2))
-                        } else {
-                            Rectangle()
-                                .fill(Color.black.opacity(0.9))
-                                .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 2))
-                        }
-                        Text("PiP Bubble")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Color.white)
+        return HStack(alignment: .center, spacing: 8) {
+            if showPagingControls {
+                VStack(spacing: 8) {
+                    MonochromeButton("Prev", isActive: false) {
+                        noteController.pageUp()
+                    }
+                    MonochromeButton("Next", isActive: false) {
+                        noteController.pageDown()
                     }
                 }
+                .frame(width: 76)
             }
-            .frame(width: side, height: side)
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        if dragStartNormX == nil {
-                            dragStartNormX = settingsStore.settings.pipNormalizedX
-                            dragStartNormY = settingsStore.settings.pipNormalizedY
-                        }
-                        let baseX = dragStartNormX ?? settingsStore.settings.pipNormalizedX
-                        let baseY = dragStartNormY ?? settingsStore.settings.pipNormalizedY
-                        let nextX = baseX + Double(value.translation.width / max(canvasSize.width, 1))
-                        let nextY = baseY + Double(value.translation.height / max(canvasSize.height, 1))
-                        let clamped = NormalizedPiPRect(
-                            x: nextX,
-                            y: nextY,
-                            width: settingsStore.settings.pipNormalizedWidth,
-                            height: settingsStore.settings.pipNormalizedHeight
-                        )
-                        settingsStore.settings.pipNormalizedX = clamped.x
-                        settingsStore.settings.pipNormalizedY = clamped.y
-                    }
-                    .onEnded { _ in
-                        dragStartNormX = nil
-                        dragStartNormY = nil
-                    }
-            )
 
-            Circle()
-                .fill(palette.buttonBackground)
-                .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
-                .frame(width: 22, height: 22)
-                .overlay(
-                    Text("⤢")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(palette.buttonForeground)
-                )
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let cg = captureEngine.pipEngine.previewImage {
+                        Image(decorative: cg, scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            if settingsStore.settings.pipShape == .circle {
+                                Circle()
+                                    .fill(Color.black.opacity(0.9))
+                                    .overlay(Circle().stroke(palette.borderColor, lineWidth: 2))
+                            } else {
+                                Rectangle()
+                                    .fill(Color.black.opacity(0.9))
+                                    .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 2))
+                            }
+                            Text("PiP Bubble")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color.white)
+                        }
+                    }
+                }
+                .frame(width: side, height: side)
                 .gesture(
                     DragGesture()
                         .onChanged { value in
-                            if resizeStartWidth == nil {
-                                resizeStartWidth = settingsStore.settings.pipNormalizedWidth
+                            if dragStartNormX == nil {
+                                dragStartNormX = settingsStore.settings.pipNormalizedX
+                                dragStartNormY = settingsStore.settings.pipNormalizedY
                             }
-                            let delta = max(value.translation.width, value.translation.height) / max(canvasSize.width, 1)
-                            let nextW = (resizeStartWidth ?? 0.2) + Double(delta)
+                            let baseX = dragStartNormX ?? settingsStore.settings.pipNormalizedX
+                            let baseY = dragStartNormY ?? settingsStore.settings.pipNormalizedY
+                            let nextX = baseX + Double(value.translation.width / max(canvasSize.width, 1))
+                            let nextY = baseY + Double(value.translation.height / max(canvasSize.height, 1))
                             let clamped = NormalizedPiPRect(
-                                x: settingsStore.settings.pipNormalizedX,
-                                y: settingsStore.settings.pipNormalizedY,
-                                width: nextW,
-                                height: nextW * Double(canvasSize.width / max(canvasSize.height, 1))
+                                x: nextX,
+                                y: nextY,
+                                width: settingsStore.settings.pipNormalizedWidth,
+                                height: settingsStore.settings.pipNormalizedHeight
                             )
-                            settingsStore.settings.pipNormalizedWidth = clamped.width
-                            settingsStore.settings.pipNormalizedHeight = clamped.height
+                            settingsStore.settings.pipNormalizedX = clamped.x
+                            settingsStore.settings.pipNormalizedY = clamped.y
                         }
                         .onEnded { _ in
-                            resizeStartWidth = nil
+                            dragStartNormX = nil
+                            dragStartNormY = nil
                         }
                 )
+
+                Circle()
+                    .fill(palette.buttonBackground)
+                    .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        Text("⤢")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(palette.buttonForeground)
+                    )
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                if resizeStartWidth == nil {
+                                    resizeStartWidth = settingsStore.settings.pipNormalizedWidth
+                                }
+                                let delta = max(value.translation.width, value.translation.height) / max(canvasSize.width, 1)
+                                let nextW = (resizeStartWidth ?? 0.2) + Double(delta)
+                                let clamped = NormalizedPiPRect(
+                                    x: settingsStore.settings.pipNormalizedX,
+                                    y: settingsStore.settings.pipNormalizedY,
+                                    width: nextW,
+                                    height: nextW * Double(canvasSize.width / max(canvasSize.height, 1))
+                                )
+                                settingsStore.settings.pipNormalizedWidth = clamped.width
+                                settingsStore.settings.pipNormalizedHeight = clamped.height
+                            }
+                            .onEnded { _ in
+                                resizeStartWidth = nil
+                            }
+                    )
+            }
+            .frame(width: side, height: side)
         }
-        .frame(width: side, height: side)
-        .offset(x: posX, y: posY)
+        .frame(width: totalWidth, height: side)
+        .offset(x: groupX, y: posY)
     }
 }

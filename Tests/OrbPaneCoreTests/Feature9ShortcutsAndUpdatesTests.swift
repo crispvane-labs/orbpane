@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import OrbPaneCore
 
 final class Feature9ShortcutsAndUpdatesTests: XCTestCase {
@@ -11,33 +12,75 @@ final class Feature9ShortcutsAndUpdatesTests: XCTestCase {
         }
     }
 
-    func testShortcutMappingDefaultsAndMatching() {
+    func testDefaultMasterSettingsHasNoShortcutsAssigned() {
         let table = ShortcutMappingTable()
-        XCTAssertEqual(table.binding(for: .startStopRecording)?.formattedDisplay, "⇧ ⌘ R")
-        XCTAssertEqual(table.binding(for: .selectCustomRegion)?.formattedDisplay, "⇧ ⌘ 4")
-
-        let matched = table.actionMatching(keyCode: 15, modifiers: [.command, .shift])
-        XCTAssertEqual(matched, .startStopRecording)
-
-        // Plain key without modifiers must never trigger an app shortcut
-        XCTAssertNil(table.actionMatching(keyCode: 15, modifiers: []))
+        XCTAssertTrue(table.bindings.isEmpty, "Default master settings must have zero shortcut keys assigned")
+        for action in OrbPaneShortcutAction.allCases {
+            XCTAssertNil(table.binding(for: action))
+        }
+        XCTAssertNil(table.actionMatching(keyCode: 15, modifiers: [.command, .shift]))
     }
 
-    func testShortcutConflictResolutionAndReset() {
+    func testShortcutAssignmentConflictResolutionAndNotePagingActions() {
         var table = ShortcutMappingTable()
-        let cmdShiftR = ShortcutBinding(keyCode: 15, keyLabel: "R", modifiers: [.command, .shift])
+        let cmdUp = ShortcutBinding(keyCode: 126, keyLabel: "↑", modifiers: [.command, .shift])
+        let cmdDown = ShortcutBinding(keyCode: 125, keyLabel: "↓", modifiers: [.command, .shift])
 
-        // Re-assigning Cmd+Shift+R to openStudioCanvas displaces startStopRecording
-        let displaced = table.assign(cmdShiftR, to: .openStudioCanvas)
-        XCTAssertEqual(displaced, .startStopRecording)
-        XCTAssertNil(table.binding(for: .startStopRecording))
-        XCTAssertEqual(table.binding(for: .openStudioCanvas), cmdShiftR)
+        XCTAssertNil(table.assign(cmdUp, to: .notePagePrevious))
+        XCTAssertNil(table.assign(cmdDown, to: .notePageNext))
+        XCTAssertEqual(table.actionMatching(keyCode: 126, modifiers: [.command, .shift]), .notePagePrevious)
+        XCTAssertEqual(table.actionMatching(keyCode: 125, modifiers: [.command, .shift]), .notePageNext)
 
-        table.clear(action: .openStudioCanvas)
-        XCTAssertNil(table.binding(for: .openStudioCanvas))
+        // Conflict resolution: assigning cmdUp to startStopRecording displaces notePagePrevious
+        let displaced = table.assign(cmdUp, to: .startStopRecording)
+        XCTAssertEqual(displaced, .notePagePrevious)
+        XCTAssertNil(table.binding(for: .notePagePrevious))
+        XCTAssertEqual(table.binding(for: .startStopRecording), cmdUp)
 
+        // Reset clears all shortcuts back to unassigned default
         table.resetToDefaults()
-        XCTAssertEqual(table.binding(for: .startStopRecording), cmdShiftR)
-        XCTAssertEqual(table.binding(for: .openStudioCanvas)?.keyLabel, "C")
+        XCTAssertTrue(table.bindings.isEmpty)
+    }
+
+    func testNotePageScrollMathPreservesOverlapAndNeverSkipsLines() {
+        let viewportHeight: CGFloat = 600
+        let documentHeight: CGFloat = 1800
+        let overlap: CGFloat = 60
+
+        // Page down from 0 -> 540 (60pt overlap so bottom lines stay visible at top of next page)
+        let page2 = NotePageScrollMath.nextPageOffsetY(
+            currentOffsetY: 0,
+            viewportHeight: viewportHeight,
+            documentHeight: documentHeight,
+            overlapMargin: overlap
+        )
+        XCTAssertEqual(page2, 540, accuracy: 0.01)
+
+        // Page down again -> 1080
+        let page3 = NotePageScrollMath.nextPageOffsetY(
+            currentOffsetY: page2,
+            viewportHeight: viewportHeight,
+            documentHeight: documentHeight,
+            overlapMargin: overlap
+        )
+        XCTAssertEqual(page3, 1080, accuracy: 0.01)
+
+        // Page down again -> clamped to maxOffset (1800 - 600 = 1200)
+        let pageEnd = NotePageScrollMath.nextPageOffsetY(
+            currentOffsetY: page3,
+            viewportHeight: viewportHeight,
+            documentHeight: documentHeight,
+            overlapMargin: overlap
+        )
+        XCTAssertEqual(pageEnd, 1200, accuracy: 0.01)
+
+        // Page up from 540 -> back to 0
+        let backToTop = NotePageScrollMath.previousPageOffsetY(
+            currentOffsetY: page2,
+            viewportHeight: viewportHeight,
+            documentHeight: documentHeight,
+            overlapMargin: overlap
+        )
+        XCTAssertEqual(backToTop, 0, accuracy: 0.01)
     }
 }
