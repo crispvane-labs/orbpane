@@ -21,13 +21,17 @@ public final class MediaBackdropController: ObservableObject {
     public private(set) var player: AVPlayer?
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
+    private var activeSecurityScopedURL: URL?
 
     public init() {}
 
     public func insertAnyBackdropMediaFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Choose Media Backdrop (Image or Video)"
-        panel.allowedContentTypes = [.image, .png, .jpeg, .heic, .mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowedContentTypes = [.image, .movie, .video, .audiovisualContent]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         loadMedia(url: url)
@@ -36,7 +40,10 @@ public final class MediaBackdropController: ObservableObject {
     public func insertImageFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Insert Canvas Backdrop Image"
-        panel.allowedContentTypes = [.image, .png, .jpeg, .heic]
+        panel.allowedContentTypes = [.image]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         loadMedia(url: url)
@@ -45,15 +52,21 @@ public final class MediaBackdropController: ObservableObject {
     public func insertVideoFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Insert Canvas Backdrop Video"
-        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowedContentTypes = [.movie, .video, .audiovisualContent]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        loadMedia(url: url)
+        loadMedia(url: url, forceVideo: true)
     }
 
-    public func loadMedia(url: URL) {
+    public func loadMedia(url: URL, forceVideo: Bool = false) {
         clearMedia()
-        let classified = CanvasMediaValidator.classify(url: url)
+        if url.startAccessingSecurityScopedResource() {
+            activeSecurityScopedURL = url
+        }
+        let classified = forceVideo ? CanvasMediaKind.video(url) : CanvasMediaValidator.classify(url: url)
         switch classified {
         case .image(let imgURL):
             guard let img = NSImage(contentsOf: imgURL) else {
@@ -158,6 +171,8 @@ public final class MediaBackdropController: ObservableObject {
         endObserver = nil
         player?.pause()
         player = nil
+        activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+        activeSecurityScopedURL = nil
         loadedImage = nil
         mediaKind = .none
         isPlaying = false

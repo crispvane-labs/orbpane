@@ -172,6 +172,7 @@ private struct StudioCanvasRootView: View {
     let onSyncPagingOverlay: (Bool, CGFloat, CGFloat) -> Void
     let onOpenSettings: () -> Void
 
+    @State private var revealedToolbarMode: CanvasMode? = nil
     @State private var showYouTubePicker: Bool = false
     @State private var youtubeQueryInput: String = ""
     @State private var youtubeSearchResults: [YouTubeSearchResult] = []
@@ -186,25 +187,28 @@ private struct StudioCanvasRootView: View {
             HStack(spacing: 8) {
                 MonochromeButton(
                     "Text Mode",
-                    isActive: settingsStore.settings.canvasMode == .textMode
+                    isActive: revealedToolbarMode == .textMode
                 ) {
+                    revealedToolbarMode = .textMode
                     settingsStore.settings.canvasMode = .textMode
                     noteController.focusTopLeftCursor()
                 }
 
                 MonochromeButton(
                     "Media Backdrop",
-                    isActive: settingsStore.settings.canvasMode == .mediaBackdrop
+                    isActive: revealedToolbarMode == .mediaBackdrop
                 ) {
-                    if settingsStore.settings.canvasMode == .mediaBackdrop {
+                    if revealedToolbarMode == .mediaBackdrop && settingsStore.settings.canvasMode == .mediaBackdrop {
                         mediaController.insertAnyBackdropMediaFromPanel()
                     } else {
+                        revealedToolbarMode = .mediaBackdrop
                         settingsStore.settings.canvasMode = .mediaBackdrop
+                        showYouTubePicker = false
                         onSyncPagingOverlay(false, 0, 0)
                     }
                 }
 
-                if settingsStore.settings.canvasMode == .mediaBackdrop {
+                if revealedToolbarMode == .mediaBackdrop {
                     MonochromeButton("Insert Image…", isActive: false) {
                         if mediaController.mediaKind == .none {
                             mediaController.insertImageFromPanel()
@@ -224,7 +228,7 @@ private struct StudioCanvasRootView: View {
                             mediaController.clearMedia()
                         }
                     }
-                } else {
+                } else if revealedToolbarMode == .textMode {
                     MonochromeButton("Insert Image…", isActive: false) {
                         noteController.insertImageFromPanel()
                     }
@@ -236,18 +240,14 @@ private struct StudioCanvasRootView: View {
                         youtubeError = nil
                         showYouTubePicker.toggle()
                     }
-                    MonochromeButton("Clear Note", isActive: false) {
-                        noteController.clearNote()
+                    if noteController.hasAnyNoteContent {
+                        MonochromeButton("Clear Note", isActive: false) {
+                            noteController.clearNote()
+                        }
                     }
                 }
 
                 Spacer()
-
-                if settingsStore.settings.canvasMode == .textMode {
-                    Text("Auto Font: \(Int(noteController.currentFontSize)) pt")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(palette.primaryText)
-                }
 
                 if captureEngine.isRecording {
                     MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true) {
@@ -508,12 +508,14 @@ private struct StudioCanvasRootView: View {
                     Text(mediaController.statusMessage)
                         .font(.system(size: 13))
                         .foregroundStyle(palette.secondaryText)
-                    HStack(spacing: 12) {
-                        MonochromeButton("Insert Image…", isActive: false) {
-                            mediaController.insertImageFromPanel()
-                        }
-                        MonochromeButton("Insert Video…", isActive: false) {
-                            mediaController.insertVideoFromPanel()
+                    if revealedToolbarMode == .mediaBackdrop {
+                        HStack(spacing: 12) {
+                            MonochromeButton("Insert Image…", isActive: false) {
+                                mediaController.insertImageFromPanel()
+                            }
+                            MonochromeButton("Insert Video…", isActive: false) {
+                                mediaController.insertVideoFromPanel()
+                            }
                         }
                     }
                 }

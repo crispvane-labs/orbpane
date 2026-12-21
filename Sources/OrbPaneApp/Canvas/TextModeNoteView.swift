@@ -9,13 +9,21 @@ import OrbPaneCore
 public final class NoteCanvasController: ObservableObject {
     @Published public var currentFontSize: CGFloat = DynamicFontSizer.defaultMaxFontSize
     @Published public var hasOverflowPages: Bool = false
+    @Published public var hasTextContent: Bool = false
     @Published public var scrollOffsetY: CGFloat = 0
     @Published public var embeddedObjects: [CanvasEmbeddedObject] = []
+
+    /// True when at least one character has been typed or at least one image, video, or YouTube embed exists.
+    public var hasAnyNoteContent: Bool {
+        hasTextContent || !embeddedObjects.isEmpty
+    }
 
     /// High-resolution Lanczos-upscaled NSImages cached by object ID
     public var highResImages: [UUID: NSImage] = [:]
     /// Live AVPlayers for embedded local videos cached by object ID
     public var videoPlayers: [UUID: AVPlayer] = [:]
+    /// Security-scoped URLs retained for active embedded objects
+    private var securityScopedURLs: [UUID: URL] = [:]
 
     weak var textView: NSTextView?
     weak var scrollView: NSScrollView?
@@ -34,9 +42,17 @@ public final class NoteCanvasController: ObservableObject {
     public func insertImageFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Insert Draggable High-Res Image"
-        panel.allowedContentTypes = [.image, .png, .jpeg, .heic]
+        panel.allowedContentTypes = [.image]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url, let rawImg = NSImage(contentsOf: url) else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let didAccess = url.startAccessingSecurityScopedResource()
+        guard let rawImg = NSImage(contentsOf: url) else {
+            if didAccess { url.stopAccessingSecurityScopedResource() }
+            return
+        }
 
         let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 1920)
         let aspect = max(0.3, min(3.0, rawImg.size.width / max(rawImg.size.height, 1)))
@@ -50,6 +66,7 @@ public final class NoteCanvasController: ObservableObject {
             width: width,
             height: height
         )
+        if didAccess { securityScopedURLs[obj.id] = url }
         highResImages[obj.id] = upscaled
         embeddedObjects.append(obj)
         refreshExclusionAndFont?()
@@ -58,9 +75,13 @@ public final class NoteCanvasController: ObservableObject {
     public func insertVideoFromPanel() {
         let panel = NSOpenPanel()
         panel.title = "Insert Draggable Embedded Video"
-        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowedContentTypes = [.movie, .video, .audiovisualContent]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let didAccess = url.startAccessingSecurityScopedResource()
 
         let player = AVPlayer(url: url)
         let obj = CanvasEmbeddedObject(
@@ -70,6 +91,7 @@ public final class NoteCanvasController: ObservableObject {
             width: 420,
             height: 236
         )
+        if didAccess { securityScopedURLs[obj.id] = url }
         videoPlayers[obj.id] = player
         embeddedObjects.append(obj)
         refreshExclusionAndFont?()
@@ -104,6 +126,9 @@ public final class NoteCanvasController: ObservableObject {
         videoPlayers[id]?.pause()
         videoPlayers.removeValue(forKey: id)
         highResImages.removeValue(forKey: id)
+        if let scoped = securityScopedURLs.removeValue(forKey: id) {
+            scoped.stopAccessingSecurityScopedResource()
+        }
         embeddedObjects.removeAll(where: { $0.id == id })
         refreshExclusionAndFont?()
     }
@@ -112,7 +137,12 @@ public final class NoteCanvasController: ObservableObject {
         for p in videoPlayers.values { p.pause() }
         videoPlayers.removeAll()
         highResImages.removeAll()
+        for scoped in securityScopedURLs.values {
+            scoped.stopAccessingSecurityScopedResource()
+        }
+        securityScopedURLs.removeAll()
         embeddedObjects.removeAll()
+        hasTextContent = false
         guard let tv = textView else { return }
         tv.textStorage?.setAttributedString(NSAttributedString(string: ""))
         refreshExclusionAndFont?()
@@ -298,6 +328,12 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
         }
 
         public func textDidChange(_ notification: Notification) {
+            if let tv = textView {
+                let nonEmpty = !tv.string.isEmpty
+                if noteController.hasTextContent != nonEmpty {
+                    noteController.hasTextContent = nonEmpty
+                }
+            }
             applyExclusionAndDynamicFont(colorScheme: latestColorScheme)
         }
 
@@ -376,6 +412,10 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             applyAllExclusions(includePagingAccessory: false)
 
             let rawText = textView.string
+            let hasChars = !rawText.isEmpty
+            if noteController.hasTextContent != hasChars {
+                noteController.hasTextContent = hasChars
+            }
             let chosenFamily = NoteFontFamily(rawValue: settings.textFontFamily) ?? .systemSans
             let chosenColor = resolvedTextColor(hex: settings.textFontColorHex, colorScheme: colorScheme)
 

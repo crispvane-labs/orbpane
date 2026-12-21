@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public enum CanvasMediaKind: Equatable, Sendable {
     case none
@@ -20,11 +21,13 @@ public enum CanvasMediaKind: Equatable, Sendable {
 
 public enum CanvasMediaValidator {
     public static let supportedImageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "heic", "webp", "tiff", "tif", "gif"
+        "png", "jpg", "jpeg", "heic", "heif", "webp", "tiff", "tif", "gif", "bmp", "svg", "avif"
     ]
 
     public static let supportedVideoExtensions: Set<String> = [
-        "mp4", "mov", "m4v"
+        "mp4", "mov", "m4v", "mkv", "webm", "avi", "mpg", "mpeg", "m2v",
+        "ts", "mts", "m2ts", "3gp", "3g2", "flv", "f4v", "wmv", "asf",
+        "ogv", "vob", "divx", "rm", "rmvb", "hevc", "h264", "h265"
     ]
 
     public static func classify(url: URL) -> CanvasMediaKind {
@@ -34,6 +37,17 @@ public enum CanvasMediaValidator {
         }
         if supportedVideoExtensions.contains(ext) {
             return .video(url)
+        }
+        if !ext.isEmpty, let utType = UTType(filenameExtension: ext) {
+            if utType.conforms(to: .image) {
+                return .image(url)
+            }
+            if utType.conforms(to: .movie) || utType.conforms(to: .video) {
+                return .video(url)
+            }
+            if utType.conforms(to: .audiovisualContent) && !utType.conforms(to: .audio) {
+                return .video(url)
+            }
         }
         return .none
     }

@@ -8,13 +8,25 @@ final class Feature8MediaBackdropTests: XCTestCase {
         let heicURL = URL(fileURLWithPath: "/tmp/photo.heic")
         let mp4URL = URL(fileURLWithPath: "/tmp/demo.mp4")
         let movURL = URL(fileURLWithPath: "/tmp/clip.MOV")
+        let mkvURL = URL(fileURLWithPath: "/tmp/recording.mkv")
+        let webmURL = URL(fileURLWithPath: "/tmp/stream.webm")
+        let aviURL = URL(fileURLWithPath: "/tmp/capture.avi")
+        let mpegURL = URL(fileURLWithPath: "/tmp/reel.mpeg")
+        let threeGpURL = URL(fileURLWithPath: "/tmp/mobile.3gp")
         let pdfURL = URL(fileURLWithPath: "/tmp/doc.pdf")
+        let mp3URL = URL(fileURLWithPath: "/tmp/audio.mp3")
 
         XCTAssertEqual(CanvasMediaValidator.classify(url: pngURL), .image(pngURL))
         XCTAssertEqual(CanvasMediaValidator.classify(url: heicURL), .image(heicURL))
         XCTAssertEqual(CanvasMediaValidator.classify(url: mp4URL), .video(mp4URL))
         XCTAssertTrue(CanvasMediaValidator.classify(url: movURL).isVideo)
+        XCTAssertTrue(CanvasMediaValidator.classify(url: mkvURL).isVideo)
+        XCTAssertTrue(CanvasMediaValidator.classify(url: webmURL).isVideo)
+        XCTAssertTrue(CanvasMediaValidator.classify(url: aviURL).isVideo)
+        XCTAssertTrue(CanvasMediaValidator.classify(url: mpegURL).isVideo)
+        XCTAssertTrue(CanvasMediaValidator.classify(url: threeGpURL).isVideo)
         XCTAssertEqual(CanvasMediaValidator.classify(url: pdfURL), .none)
+        XCTAssertEqual(CanvasMediaValidator.classify(url: mp3URL), .none)
     }
 
     func testVideoTimestampFormatting() {
