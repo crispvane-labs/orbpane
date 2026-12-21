@@ -6,6 +6,7 @@ public struct MainRecorderView: View {
     @ObservedObject public var settingsStore: AppSettingsStore
     @ObservedObject public var captureEngine: ScreenCaptureEngine
     public let onOpenSettings: () -> Void
+    public let onOpenStudioCanvas: () -> Void
     public let onAppearanceChanged: (AppearanceMode) -> Void
 
     private let previewCursorRenderer = VirtualCursorRenderer()
@@ -14,11 +15,13 @@ public struct MainRecorderView: View {
         settingsStore: AppSettingsStore,
         captureEngine: ScreenCaptureEngine,
         onOpenSettings: @escaping () -> Void,
+        onOpenStudioCanvas: @escaping () -> Void,
         onAppearanceChanged: @escaping (AppearanceMode) -> Void
     ) {
         self.settingsStore = settingsStore
         self.captureEngine = captureEngine
         self.onOpenSettings = onOpenSettings
+        self.onOpenStudioCanvas = onOpenStudioCanvas
         self.onAppearanceChanged = onAppearanceChanged
     }
 
@@ -503,15 +506,26 @@ public struct MainRecorderView: View {
 
     private func canvasModeSection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Studio Canvas Mode Behind PiP Bubble", palette: palette) {
-            HStack(spacing: 10) {
-                ForEach(CanvasMode.allCases) { mode in
-                    MonochromeButton(
-                        mode.displayTitle,
-                        isActive: settingsStore.settings.canvasMode == mode
-                    ) {
-                        settingsStore.settings.canvasMode = mode
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ForEach(CanvasMode.allCases) { mode in
+                        MonochromeButton(
+                            mode.displayTitle,
+                            isActive: settingsStore.settings.canvasMode == mode
+                        ) {
+                            settingsStore.settings.canvasMode = mode
+                            if mode == .textMode {
+                                onOpenStudioCanvas()
+                            }
+                        }
                     }
+
+                    MonochromeButton("Open Studio Canvas", isActive: false, action: onOpenStudioCanvas)
                 }
+
+                Text("Click Text Mode to turn the canvas behind the pinned PiP webcam bubble into a scrollable rich note with auto-scaling font size, embedded images/videos, and live PiP wrapping.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.secondaryText)
             }
         }
     }

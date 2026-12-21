@@ -6,6 +6,7 @@ import OrbPaneCore
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsStore = AppSettingsStore()
     private let captureEngine = ScreenCaptureEngine()
+    private let studioCanvasController = StudioCanvasWindowController()
     private var mainWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var aboutWindow: NSWindow?
@@ -48,6 +49,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsStore: settingsStore,
             captureEngine: captureEngine,
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
+            onOpenStudioCanvas: { [weak self] in self?.showStudioCanvasWindow() },
             onAppearanceChanged: { [weak self] mode in self?.applyAppearance(mode) }
         )
 
@@ -63,6 +65,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = NSHostingView(rootView: contentView)
         window.makeKeyAndOrderFront(nil)
         self.mainWindow = window
+    }
+
+    @objc public func showStudioCanvasWindow() {
+        studioCanvasController.open(
+            settingsStore: settingsStore,
+            captureEngine: captureEngine,
+            onOpenSettings: { [weak self] in self?.showSettingsWindow() }
+        )
     }
 
     @objc public func showSettingsWindow() {

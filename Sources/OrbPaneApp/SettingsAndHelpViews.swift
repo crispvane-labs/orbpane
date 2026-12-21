@@ -179,6 +179,34 @@ public struct SettingsWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("Text Mode Typography (Font Style & Font Color)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+
+                    HStack(spacing: 8) {
+                        ForEach(NoteFontFamily.allCases) { family in
+                            MonochromeButton(
+                                family.displayTitle,
+                                isActive: settingsStore.settings.textFontFamily == family.rawValue
+                            ) {
+                                settingsStore.settings.textFontFamily = family.rawValue
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach(NoteFontColorPresets.all) { preset in
+                            MonochromeButton(
+                                preset.name,
+                                isActive: settingsStore.settings.textFontColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            ) {
+                                settingsStore.settings.textFontColorHex = preset.hex
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
                     Text("PiP Webcam Bubble Defaults")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(palette.primaryText)

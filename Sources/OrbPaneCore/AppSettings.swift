@@ -176,7 +176,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         pipNormalizedHeight: Double = 0.24,
         canvasMode: CanvasMode = .screenCapture,
         textFontFamily: String = "System Sans",
-        textFontColorHex: String = "#000000",
+        textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
         captionsEnabled: Bool = false,
         captionsConsentGranted: Bool = false,
         captionKeySlots: [CaptionAPIKeySlot] = [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)]
