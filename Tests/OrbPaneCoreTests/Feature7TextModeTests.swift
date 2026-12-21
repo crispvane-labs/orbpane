@@ -66,6 +66,19 @@ final class Feature7TextModeTests: XCTestCase {
         XCTAssertEqual(scrolledDown.height, atTop.height, accuracy: 0.01)
     }
 
+    func testMinFontSizeIs17AndOverflowDetectionGate() {
+        XCTAssertEqual(DynamicFontSizer.defaultMinFontSize, 17.0)
+
+        // Above 17 pt -> never considered overflow (Prev/Next stays hidden on first page)
+        XCTAssertFalse(DynamicFontSizer.doesOverflowSinglePage(fontSize: 24.0, usedHeight: 620, availableHeight: 600))
+
+        // At 17 pt and fitting within viewport -> no overflow (Prev/Next hidden)
+        XCTAssertFalse(DynamicFontSizer.doesOverflowSinglePage(fontSize: 17.0, usedHeight: 598, availableHeight: 600))
+
+        // At 17 pt and overflowing by 1+ lines -> overflow true (Prev/Next dynamically appear)
+        XCTAssertTrue(DynamicFontSizer.doesOverflowSinglePage(fontSize: 17.0, usedHeight: 615, availableHeight: 600))
+    }
+
     func testFontFamilyAndColorPresetsAvailable() {
         XCTAssertTrue(NoteFontFamily.allCases.contains(.systemSans))
         XCTAssertTrue(NoteFontFamily.allCases.contains(.serif))

@@ -264,6 +264,7 @@ public struct MainRecorderView: View {
                             for: VirtualPointerStyle(
                                 scale: min(settingsStore.settings.virtualPointerScale, 2.2),
                                 colorHex: settingsStore.settings.virtualPointerColorHex,
+                                outlineColorHex: settingsStore.settings.virtualPointerOutlineColorHex,
                                 isPressed: false
                             )
                         ) {
@@ -315,15 +316,38 @@ public struct MainRecorderView: View {
                     }
                 }
 
-                // Pointer color presets
-                HStack(spacing: 8) {
-                    ForEach(ColorPresets.virtualPointer) { preset in
-                        MonochromeButton(
-                            preset.name,
-                            isActive: settingsStore.settings.virtualPointerColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
-                        ) {
-                            settingsStore.settings.virtualPointerColorHex = preset.hex
-                            captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                // Virtual Pointer Fill Colour
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Virtual Pointer Fill Colour")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 8) {
+                        ForEach(ColorPresets.virtualPointer) { preset in
+                            MonochromeButton(
+                                preset.name,
+                                isActive: settingsStore.settings.virtualPointerColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            ) {
+                                settingsStore.settings.virtualPointerColorHex = preset.hex
+                                captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                            }
+                        }
+                    }
+                }
+
+                // Virtual Pointer Outline Colour
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Virtual Pointer Outline Colour")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 8) {
+                        ForEach(ColorPresets.virtualPointerOutline) { preset in
+                            MonochromeButton(
+                                preset.name,
+                                isActive: settingsStore.settings.virtualPointerOutlineColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            ) {
+                                settingsStore.settings.virtualPointerOutlineColorHex = preset.hex
+                                captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
+                            }
                         }
                     }
                 }
@@ -357,6 +381,9 @@ public struct MainRecorderView: View {
                         MonochromeButton("Enable Global Input Monitoring", isActive: false) {
                             captureEngine.requestGlobalKeystrokeAccess()
                             captureEngine.openInputMonitoringSettings()
+                        }
+                        MonochromeButton("Quit & Reopen OrbPane", isActive: false) {
+                            AppRelauncher.relaunchCurrentApp()
                         }
                     }
                 }

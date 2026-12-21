@@ -3,6 +3,19 @@ import SwiftUI
 import OrbPaneCore
 
 @MainActor
+public enum AppRelauncher {
+    /// Cleanly relaunches the current OrbPane.app bundle (e.g. after updating macOS Privacy / Input Monitoring permissions).
+    public static func relaunchCurrentApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "sleep 0.6; /usr/bin/open -n \"\(bundlePath)\""]
+        try? proc.run()
+        NSApp.terminate(nil)
+    }
+}
+
+@MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsStore = AppSettingsStore()
     private let captureEngine = ScreenCaptureEngine()
@@ -106,6 +119,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        if let local = localShortcutMonitor {
+            NSEvent.removeMonitor(local)
+            localShortcutMonitor = nil
+        }
+        if let global = globalShortcutMonitor {
+            NSEvent.removeMonitor(global)
+            globalShortcutMonitor = nil
+        }
+        captureEngine.hidePiPBubble()
     }
 
     // MARK: - Window Management (Strictly Isolated — Help Never Spawns Duplicate Main Window)

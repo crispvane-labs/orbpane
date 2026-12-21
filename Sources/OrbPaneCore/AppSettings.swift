@@ -131,6 +131,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var virtualPointerEnabled: Bool
     public var virtualPointerScale: Double
     public var virtualPointerColorHex: String
+    public var virtualPointerOutlineColorHex: String
 
     public var keystrokeHUDEnabled: Bool
     public var keystrokeHUDFadeSeconds: Double
@@ -165,6 +166,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         virtualPointerEnabled: Bool = true,
         virtualPointerScale: Double = 1.5,
         virtualPointerColorHex: String = "#000000",
+        virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
         keystrokeHUDEnabled: Bool = true,
         keystrokeHUDFadeSeconds: Double = 2.0,
         pipEnabled: Bool = true,
@@ -194,6 +196,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = min(max(virtualPointerScale, 1.0), 4.0)
         self.virtualPointerColorHex = virtualPointerColorHex
+        self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.keystrokeHUDEnabled = keystrokeHUDEnabled
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
         self.pipEnabled = pipEnabled

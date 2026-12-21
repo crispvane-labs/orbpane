@@ -77,6 +77,18 @@ public enum ColorPresets {
         NamedColorPreset(name: "Purple", hex: "#AF52DE")
     ]
 
+    public static let virtualPointerOutline: [NamedColorPreset] = [
+        NamedColorPreset(name: "Auto Contrast", hex: NoteFontColorPresets.autoContrastToken),
+        NamedColorPreset(name: "Black", hex: "#000000"),
+        NamedColorPreset(name: "White", hex: "#FFFFFF"),
+        NamedColorPreset(name: "Yellow", hex: "#FFD60A"),
+        NamedColorPreset(name: "Red", hex: "#FF3B30"),
+        NamedColorPreset(name: "Blue", hex: "#007AFF"),
+        NamedColorPreset(name: "Green", hex: "#34C759"),
+        NamedColorPreset(name: "Orange", hex: "#FF9500"),
+        NamedColorPreset(name: "Purple", hex: "#AF52DE")
+    ]
+
     public static let pointerScales: [Double] = [1.0, 1.5, 2.0, 3.0, 4.0]
 }
 

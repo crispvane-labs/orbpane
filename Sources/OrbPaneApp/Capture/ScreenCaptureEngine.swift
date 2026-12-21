@@ -29,6 +29,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var virtualPointerEnabled: Bool
     private var virtualPointerScale: Double
     private var virtualPointerColorHex: String
+    private var virtualPointerOutlineColorHex: String
     private var captureGlobalRect: CGRect
     private var mouseGlobalLocation: CGPoint = .zero
     private var isMousePressed: Bool = false
@@ -42,6 +43,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         virtualPointerEnabled: Bool,
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
+        virtualPointerOutlineColorHex: String,
         captureGlobalRect: CGRect,
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
@@ -50,6 +52,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
+        self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.captureGlobalRect = captureGlobalRect
         self.pipEnabled = pipEnabled
         self.pipNormalizedRect = pipNormalizedRect
@@ -63,11 +66,12 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func updateStyle(enabled: Bool, scale: Double, colorHex: String) {
+    func updateStyle(enabled: Bool, scale: Double, colorHex: String, outlineColorHex: String) {
         lock.lock()
         virtualPointerEnabled = enabled
         virtualPointerScale = scale
         virtualPointerColorHex = colorHex
+        virtualPointerOutlineColorHex = outlineColorHex
         lock.unlock()
     }
 
@@ -90,6 +94,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let enabled = virtualPointerEnabled
         let scale = virtualPointerScale
         let colorHex = virtualPointerColorHex
+        let outlineColorHex = virtualPointerOutlineColorHex
         let captureRect = captureGlobalRect
         let mouseLoc = mouseGlobalLocation
         let pressed = isMousePressed
@@ -108,6 +113,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             virtualPointerEnabled: enabled,
             virtualPointerScale: scale,
             virtualPointerColorHex: colorHex,
+            virtualPointerOutlineColorHex: outlineColorHex,
             normalizedPointerTopLeft: normalized,
             isMousePressed: pressed,
             keystrokeHUDTokens: hudTokens,
@@ -282,7 +288,8 @@ public final class ScreenCaptureEngine: ObservableObject {
         activeStateBox?.updateStyle(
             enabled: settings.virtualPointerEnabled,
             scale: settings.virtualPointerScale,
-            colorHex: settings.virtualPointerColorHex
+            colorHex: settings.virtualPointerColorHex,
+            outlineColorHex: settings.virtualPointerOutlineColorHex
         )
     }
 
@@ -499,6 +506,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 virtualPointerEnabled: settings.virtualPointerEnabled,
                 virtualPointerScale: settings.virtualPointerScale,
                 virtualPointerColorHex: settings.virtualPointerColorHex,
+                virtualPointerOutlineColorHex: settings.virtualPointerOutlineColorHex,
                 captureGlobalRect: captureGlobalRect,
                 pipEnabled: suppressCompositorPiP ? false : settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,

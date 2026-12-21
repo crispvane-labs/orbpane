@@ -261,7 +261,7 @@ private struct StudioCanvasRootView: View {
 
     private func pinnedPiPBubble(in canvasSize: CGSize, palette: MonochromePalette) -> some View {
         let side = max(120, min(settingsStore.settings.pipNormalizedWidth * canvasSize.width, settingsStore.settings.pipNormalizedHeight * canvasSize.height))
-        let showPagingControls = (settingsStore.settings.canvasMode == .textMode)
+        let showPagingControls = (settingsStore.settings.canvasMode == .textMode) && noteController.hasOverflowPages
         let accessoryWidth: CGFloat = showPagingControls ? 84 : 0
         let totalWidth = side + accessoryWidth
         let bubbleX = min(max(accessoryWidth, settingsStore.settings.pipNormalizedX * canvasSize.width), max(accessoryWidth, canvasSize.width - side))

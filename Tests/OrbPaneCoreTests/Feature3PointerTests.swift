@@ -80,5 +80,11 @@ final class Feature3PointerTests: XCTestCase {
         XCTAssertTrue(names.contains("Yellow"))
         XCTAssertTrue(names.contains("Blue"))
         XCTAssertTrue(names.contains("Red"))
+
+        let outlineNames = ColorPresets.virtualPointerOutline.map(\.name)
+        XCTAssertTrue(outlineNames.contains("Auto Contrast"))
+        XCTAssertTrue(outlineNames.contains("Black"))
+        XCTAssertTrue(outlineNames.contains("White"))
+        XCTAssertTrue(outlineNames.contains("Yellow"))
     }
 }

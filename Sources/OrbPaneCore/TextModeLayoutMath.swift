@@ -28,8 +28,20 @@ public enum NoteFontColorPresets {
 }
 
 public enum DynamicFontSizer {
-    public static let defaultMinFontSize: CGFloat = 18.0
+    public static let defaultMinFontSize: CGFloat = 17.0
     public static let defaultMaxFontSize: CGFloat = 112.0
+
+    /// Returns true only when the note has reached its minimum font size (17 pt)
+    /// AND the laid-out content height overflows the visible single-page viewport.
+    public static func doesOverflowSinglePage(
+        fontSize: CGFloat,
+        usedHeight: CGFloat,
+        availableHeight: CGFloat,
+        minFontSize: CGFloat = defaultMinFontSize
+    ) -> Bool {
+        guard fontSize <= minFontSize + 0.5 else { return false }
+        return usedHeight > (availableHeight + 2.0)
+    }
 
     /// Binary-searches for the largest font size in `[minFontSize, maxFontSize]` whose
     /// laid-out height fits cleanly within `availableHeight`.

@@ -13,6 +13,7 @@ public struct CompositorFrameState: Sendable {
     public let virtualPointerEnabled: Bool
     public let virtualPointerScale: Double
     public let virtualPointerColorHex: String
+    public let virtualPointerOutlineColorHex: String
     public let normalizedPointerTopLeft: CGPoint?
     public let isMousePressed: Bool
     public let keystrokeHUDTokens: [String]
@@ -25,6 +26,7 @@ public struct CompositorFrameState: Sendable {
         virtualPointerEnabled: Bool,
         virtualPointerScale: Double,
         virtualPointerColorHex: String,
+        virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
         normalizedPointerTopLeft: CGPoint?,
         isMousePressed: Bool,
         keystrokeHUDTokens: [String] = [],
@@ -36,6 +38,7 @@ public struct CompositorFrameState: Sendable {
         self.virtualPointerEnabled = virtualPointerEnabled
         self.virtualPointerScale = virtualPointerScale
         self.virtualPointerColorHex = virtualPointerColorHex
+        self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.normalizedPointerTopLeft = normalizedPointerTopLeft
         self.isMousePressed = isMousePressed
         self.keystrokeHUDTokens = keystrokeHUDTokens
@@ -116,6 +119,7 @@ public final class FrameCompositor: @unchecked Sendable {
             let style = VirtualPointerStyle(
                 scale: state.virtualPointerScale * max(0.65, resolutionFactor),
                 colorHex: state.virtualPointerColorHex,
+                outlineColorHex: state.virtualPointerOutlineColorHex,
                 isPressed: state.isMousePressed
             )
             if let cursor = cursorRenderer.cursorCIImage(for: style) {

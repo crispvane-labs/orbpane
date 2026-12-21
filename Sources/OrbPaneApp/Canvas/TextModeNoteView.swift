@@ -7,6 +7,7 @@ import OrbPaneCore
 @MainActor
 public final class NoteCanvasController: ObservableObject {
     @Published public var currentFontSize: CGFloat = DynamicFontSizer.defaultMaxFontSize
+    @Published public var hasOverflowPages: Bool = false
     @Published public var embeddedMediaCount: Int = 0
     weak var textView: NSTextView?
     weak var scrollView: NSScrollView?
@@ -306,34 +307,40 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             let scrollOffsetY = max(0, scrollView.contentView.bounds.origin.y)
 
             let settings = settingsStore.settings
-            if settings.pipEnabled {
-                let norm = NormalizedPiPRect(
-                    x: settings.pipNormalizedX,
-                    y: settings.pipNormalizedY,
-                    width: settings.pipNormalizedWidth,
-                    height: settings.pipNormalizedHeight
-                )
-                let exclusionRect = PiPExclusionMath.documentExclusionRect(
-                    pipNormalized: norm,
-                    viewportSize: viewportSize,
-                    scrollOffsetY: scrollOffsetY,
-                    textContainerInset: textView.textContainerInset,
-                    padding: 18,
-                    leftAccessoryWidth: 88
-                )
-                let path: NSBezierPath
-                switch settings.pipShape {
-                case .circle:
-                    path = NSBezierPath(roundedRect: exclusionRect, xRadius: 16, yRadius: 16)
-                case .roundedRectangle:
-                    path = NSBezierPath(rect: exclusionRect)
+            let availableHeight = max(120, viewportSize.height - textView.textContainerInset.height * 2.0)
+
+            func applyExclusion(includePagingAccessory: Bool) {
+                if settings.pipEnabled {
+                    let norm = NormalizedPiPRect(
+                        x: settings.pipNormalizedX,
+                        y: settings.pipNormalizedY,
+                        width: settings.pipNormalizedWidth,
+                        height: settings.pipNormalizedHeight
+                    )
+                    let exclusionRect = PiPExclusionMath.documentExclusionRect(
+                        pipNormalized: norm,
+                        viewportSize: viewportSize,
+                        scrollOffsetY: scrollOffsetY,
+                        textContainerInset: textView.textContainerInset,
+                        padding: 18,
+                        leftAccessoryWidth: includePagingAccessory ? 88 : 0
+                    )
+                    let path: NSBezierPath
+                    switch settings.pipShape {
+                    case .circle:
+                        path = NSBezierPath(roundedRect: exclusionRect, xRadius: 16, yRadius: 16)
+                    case .roundedRectangle:
+                        path = NSBezierPath(rect: exclusionRect)
+                    }
+                    textContainer.exclusionPaths = [path]
+                } else {
+                    textContainer.exclusionPaths = []
                 }
-                textContainer.exclusionPaths = [path]
-            } else {
-                textContainer.exclusionPaths = []
             }
 
-            let availableHeight = max(120, viewportSize.height - textView.textContainerInset.height * 2.0)
+            // First measure without paging buttons to see whether the note fits on Page 1
+            applyExclusion(includePagingAccessory: false)
+
             let rawText = textView.string
             let chosenFamily = NoteFontFamily(rawValue: settings.textFontFamily) ?? .systemSans
             let chosenColor = resolvedTextColor(hex: settings.textFontColorHex, colorScheme: colorScheme)
@@ -359,6 +366,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             ]
             textView.typingAttributes = typingAttrs
 
+            var usedHeight: CGFloat = 0
             if let storage = textView.textStorage, storage.length > 0 {
                 let fullRange = NSRange(location: 0, length: storage.length)
                 storage.beginEditing()
@@ -366,8 +374,24 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                 storage.addAttribute(.foregroundColor, value: chosenColor, range: fullRange)
                 storage.endEditing()
                 layoutManager.ensureLayout(for: textContainer)
+                usedHeight = layoutManager.usedRect(for: textContainer).height
             }
 
+            let overflows = DynamicFontSizer.doesOverflowSinglePage(
+                fontSize: optimalSize,
+                usedHeight: usedHeight,
+                availableHeight: availableHeight
+            )
+
+            // If text overflows past 17 pt onto additional pages, expand exclusion for Prev/Next buttons
+            if overflows {
+                applyExclusion(includePagingAccessory: true)
+                layoutManager.ensureLayout(for: textContainer)
+            }
+
+            if noteController.hasOverflowPages != overflows {
+                noteController.hasOverflowPages = overflows
+            }
             if abs(noteController.currentFontSize - optimalSize) >= 0.5 {
                 noteController.currentFontSize = optimalSize
             }

@@ -6,11 +6,18 @@ import OrbPaneCore
 public struct VirtualPointerStyle: Equatable, Hashable, Sendable {
     public let scale: Double
     public let colorHex: String
+    public let outlineColorHex: String
     public let isPressed: Bool
 
-    public init(scale: Double, colorHex: String, isPressed: Bool = false) {
+    public init(
+        scale: Double,
+        colorHex: String,
+        outlineColorHex: String = NoteFontColorPresets.autoContrastToken,
+        isPressed: Bool = false
+    ) {
         self.scale = min(max(scale, 1.0), 4.0)
         self.colorHex = colorHex
+        self.outlineColorHex = outlineColorHex
         self.isPressed = isPressed
     }
 }
@@ -77,7 +84,12 @@ public final class VirtualCursorRenderer: @unchecked Sendable {
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
         let fillRGBA = RGBAColor(hex: style.colorHex) ?? RGBAColor(r: 0, g: 0, b: 0)
-        let outlineRGBA = fillRGBA.contrastingOutline
+        let outlineRGBA: RGBAColor
+        if style.outlineColorHex.uppercased() == NoteFontColorPresets.autoContrastToken {
+            outlineRGBA = fillRGBA.contrastingOutline
+        } else {
+            outlineRGBA = RGBAColor(hex: style.outlineColorHex) ?? fillRGBA.contrastingOutline
+        }
 
         // Hotspot (arrow tip) sits near top-left with room for click ring
         let tipX = CGFloat(width) * 0.34
