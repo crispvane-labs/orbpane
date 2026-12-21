@@ -401,9 +401,15 @@ public final class MediaBackdropController: ObservableObject {
     public func updateSlideTextboxContent(id: UUID, text: String) {
         var updated = currentSlideEmbeddedObjects
         guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
-        if case .textbox = updated[idx].kind {
+        switch updated[idx].kind {
+        case .textbox:
             updated[idx].kind = .textbox(text: text)
             slideDeck.updateCurrentEmbeddedObjects(updated)
+        case .shape(let kind, _):
+            updated[idx].kind = .shape(kind: kind, text: text)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
+        default:
+            break
         }
     }
 
@@ -452,7 +458,7 @@ public final class MediaBackdropController: ObservableObject {
         }
         let count = currentSlideEmbeddedObjects.count
         let obj = CanvasEmbeddedObject(
-            kind: .shape(kind: kind),
+            kind: .shape(kind: kind, text: ""),
             docX: 56 + CGFloat(count % 4) * 28,
             docY: 80 + CGFloat(count % 4) * 24,
             width: 240,

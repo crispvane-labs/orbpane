@@ -31,6 +31,32 @@ public enum CanvasShapeKind: String, Equatable, CaseIterable, Sendable, Identifi
         case .triangle: return "Triangle"
         }
     }
+
+    /// Computes the safe interior text cavity rectangle inside the shape's border
+    /// so auto-sizing text fills the cavity without overlapping the stroke edges.
+    public func textCavityRect(in bodySize: CGSize) -> CGRect {
+        let w = max(40, bodySize.width)
+        let h = max(40, bodySize.height)
+        switch self {
+        case .rectangle:
+            let padX = min(22, w * 0.12)
+            let padY = min(22, h * 0.12)
+            return CGRect(x: padX, y: padY, width: max(24, w - padX * 2), height: max(24, h - padY * 2))
+        case .circle:
+            let cw = max(24, (w - 28) * 0.66)
+            let ch = max(24, (h - 28) * 0.66)
+            return CGRect(x: (w - cw) / 2.0, y: (h - ch) / 2.0, width: cw, height: ch)
+        case .diamond:
+            let cw = max(24, (w - 28) * 0.46)
+            let ch = max(24, (h - 28) * 0.46)
+            return CGRect(x: (w - cw) / 2.0, y: (h - ch) / 2.0, width: cw, height: ch)
+        case .triangle:
+            let cw = max(24, (w - 28) * 0.48)
+            let ch = max(24, (h - 28) * 0.42)
+            let originY = min(h - ch - 18, h * 0.46)
+            return CGRect(x: (w - cw) / 2.0, y: max(18, originY), width: cw, height: ch)
+        }
+    }
 }
 
 public enum EmbeddedMediaKind: Equatable, Sendable {
@@ -40,7 +66,7 @@ public enum EmbeddedMediaKind: Equatable, Sendable {
     case textbox(text: String)
     case line
     case arrow(style: CanvasArrowStyle)
-    case shape(kind: CanvasShapeKind)
+    case shape(kind: CanvasShapeKind, text: String)
 }
 
 public struct RawWindowDescriptor: Equatable, Sendable {

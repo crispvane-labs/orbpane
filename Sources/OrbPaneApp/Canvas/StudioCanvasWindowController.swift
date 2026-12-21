@@ -1118,7 +1118,7 @@ private struct DraggableEmbeddedObjectView: View {
         case .textbox: return "Drag Textbox"
         case .line: return "Drag Line"
         case .arrow(let style): return "Drag \(style.displayTitle)"
-        case .shape(let kind): return "Drag \(kind.displayTitle)"
+        case .shape(let kind, _): return "Drag \(kind.displayTitle)"
         }
     }
 
@@ -1158,10 +1158,27 @@ private struct DraggableEmbeddedObjectView: View {
             CanvasVectorArrowView(style: style, color: palette.primaryText)
                 .contentShape(Rectangle())
                 .highPriorityGesture(moveGesture)
-        case .shape(let kind):
-            CanvasVectorShapeView(kind: kind, color: palette.primaryText)
-                .contentShape(Rectangle())
-                .highPriorityGesture(moveGesture)
+        case .shape(let kind, let text):
+            let bodySize = CGSize(width: object.width, height: max(60, object.height - 24))
+            let cavity = kind.textCavityRect(in: bodySize)
+            ZStack(alignment: .topLeading) {
+                CanvasVectorShapeView(kind: kind, color: palette.primaryText)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(moveGesture)
+
+                AutoSizingTextboxEditor(
+                    text: text,
+                    boxSize: cavity.size,
+                    fontFamilyRaw: fontFamilyRaw,
+                    fontColorHex: fontColorHex,
+                    colorScheme: colorScheme,
+                    isTransparentBackground: true,
+                    centeredAlignment: true,
+                    onTextChanged: onUpdateTextbox
+                )
+                .frame(width: cavity.width, height: cavity.height)
+                .offset(x: cavity.origin.x, y: cavity.origin.y)
+            }
         }
     }
 

@@ -184,8 +184,13 @@ public final class NoteCanvasController: ObservableObject {
 
     public func updateTextboxContent(id: UUID, text: String) {
         guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
-        if case .textbox = embeddedObjects[idx].kind {
+        switch embeddedObjects[idx].kind {
+        case .textbox:
             embeddedObjects[idx].kind = .textbox(text: text)
+        case .shape(let kind, _):
+            embeddedObjects[idx].kind = .shape(kind: kind, text: text)
+        default:
+            break
         }
     }
 
@@ -229,7 +234,7 @@ public final class NoteCanvasController: ObservableObject {
             return
         }
         let obj = CanvasEmbeddedObject(
-            kind: .shape(kind: kind),
+            kind: .shape(kind: kind, text: ""),
             docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
             docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
             width: 240,
@@ -958,6 +963,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
     public let fontFamilyRaw: String
     public let fontColorHex: String
     public let colorScheme: ColorScheme
+    public let isTransparentBackground: Bool
+    public let centeredAlignment: Bool
     public let onTextChanged: (String) -> Void
 
     public init(
@@ -966,6 +973,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         fontFamilyRaw: String,
         fontColorHex: String,
         colorScheme: ColorScheme,
+        isTransparentBackground: Bool = false,
+        centeredAlignment: Bool = false,
         onTextChanged: @escaping (String) -> Void
     ) {
         self.text = text
@@ -973,6 +982,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         self.fontFamilyRaw = fontFamilyRaw
         self.fontColorHex = fontColorHex
         self.colorScheme = colorScheme
+        self.isTransparentBackground = isTransparentBackground
+        self.centeredAlignment = centeredAlignment
         self.onTextChanged = onTextChanged
     }
 
@@ -984,10 +995,17 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
-        scrollView.drawsBackground = true
+        scrollView.drawsBackground = !isTransparentBackground
+        if isTransparentBackground {
+            scrollView.backgroundColor = .clear
+        }
         scrollView.borderType = .noBorder
 
         let textView = NSTextView(frame: NSRect(origin: .zero, size: boxSize))
+        textView.drawsBackground = !isTransparentBackground
+        if isTransparentBackground {
+            textView.backgroundColor = .clear
+        }
         textView.isRichText = true
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -996,7 +1014,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 10, height: 10)
+        textView.alignment = centeredAlignment ? .center : .left
+        textView.textContainerInset = isTransparentBackground ? NSSize(width: 4, height: 4) : NSSize(width: 10, height: 10)
         textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.heightTracksTextView = false
         textView.delegate = context.coordinator
@@ -1010,7 +1029,9 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             boxSize: boxSize,
             fontFamilyRaw: fontFamilyRaw,
             fontColorHex: fontColorHex,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            isTransparentBackground: isTransparentBackground,
+            centeredAlignment: centeredAlignment
         )
         return scrollView
     }
@@ -1022,7 +1043,9 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             boxSize: boxSize,
             fontFamilyRaw: fontFamilyRaw,
             fontColorHex: fontColorHex,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            isTransparentBackground: isTransparentBackground,
+            centeredAlignment: centeredAlignment
         )
     }
 
@@ -1035,6 +1058,8 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         private var latestFontFamilyRaw: String = "System Sans"
         private var latestFontColorHex: String = NoteFontColorPresets.autoContrastToken
         private var latestColorScheme: ColorScheme = .dark
+        private var latestTransparent: Bool = false
+        private var latestCentered: Bool = false
         private var lastRenderedSignature: String = ""
         private var isUpdating = false
 
@@ -1047,9 +1072,11 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             boxSize: CGSize,
             fontFamilyRaw: String,
             fontColorHex: String,
-            colorScheme: ColorScheme
+            colorScheme: ColorScheme,
+            isTransparentBackground: Bool,
+            centeredAlignment: Bool
         ) {
-            let sig = "\(text.count)|\(text.hashValue)|\(Int(boxSize.width))x\(Int(boxSize.height))|\(fontFamilyRaw)|\(fontColorHex)|\(colorScheme == .dark)"
+            let sig = "\(text.count)|\(text.hashValue)|\(Int(boxSize.width))x\(Int(boxSize.height))|\(fontFamilyRaw)|\(fontColorHex)|\(colorScheme == .dark)|\(isTransparentBackground)|\(centeredAlignment)"
             guard sig != lastRenderedSignature else { return }
             lastRenderedSignature = sig
 
@@ -1057,11 +1084,23 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             latestFontFamilyRaw = fontFamilyRaw
             latestFontColorHex = fontColorHex
             latestColorScheme = colorScheme
+            latestTransparent = isTransparentBackground
+            latestCentered = centeredAlignment
 
             guard let scrollView, let textView else { return }
-            let bg: NSColor = (colorScheme == .dark) ? .black : .white
-            scrollView.backgroundColor = bg
-            textView.backgroundColor = bg
+            if isTransparentBackground {
+                scrollView.drawsBackground = false
+                scrollView.backgroundColor = .clear
+                textView.drawsBackground = false
+                textView.backgroundColor = .clear
+            } else {
+                let bg: NSColor = (colorScheme == .dark) ? .black : .white
+                scrollView.drawsBackground = true
+                scrollView.backgroundColor = bg
+                textView.drawsBackground = true
+                textView.backgroundColor = bg
+            }
+            textView.alignment = centeredAlignment ? .center : .left
             textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
 
             if textView.frame.size.width != boxSize.width {
@@ -1076,7 +1115,7 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         public func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             let current = textView.string
-            lastRenderedSignature = "\(current.count)|\(current.hashValue)|\(Int(latestBoxSize.width))x\(Int(latestBoxSize.height))|\(latestFontFamilyRaw)|\(latestFontColorHex)|\(latestColorScheme == .dark)"
+            lastRenderedSignature = "\(current.count)|\(current.hashValue)|\(Int(latestBoxSize.width))x\(Int(latestBoxSize.height))|\(latestFontFamilyRaw)|\(latestFontColorHex)|\(latestColorScheme == .dark)|\(latestTransparent)|\(latestCentered)"
             onTextChanged(current)
             applyDynamicFont()
         }
@@ -1087,12 +1126,12 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
                   let textContainer = textView.textContainer else {
                 return
             }
-            guard latestBoxSize.width > 40, latestBoxSize.height > 30 else { return }
+            guard latestBoxSize.width > 24, latestBoxSize.height > 20 else { return }
             isUpdating = true
             defer { isUpdating = false }
 
-            let availableW = max(40, latestBoxSize.width - textView.textContainerInset.width * 2.0)
-            let availableH = max(24, latestBoxSize.height - textView.textContainerInset.height * 2.0)
+            let availableW = max(20, latestBoxSize.width - textView.textContainerInset.width * 2.0)
+            let availableH = max(20, latestBoxSize.height - textView.textContainerInset.height * 2.0)
             textContainer.containerSize = NSSize(width: availableW, height: CGFloat.greatestFiniteMagnitude)
 
             let family = NoteFontFamily(rawValue: latestFontFamilyRaw) ?? .systemSans
@@ -1109,7 +1148,7 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             ) { candidateSize in
                 let testFont = self.makeNSFont(family: family, size: candidateSize)
                 let rect = (rawText as NSString).boundingRect(
-                    with: NSSize(width: max(20, availableW - 10), height: .greatestFiniteMagnitude),
+                    with: NSSize(width: max(16, availableW - 8), height: .greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
                     attributes: [.font: testFont]
                 )
@@ -1117,12 +1156,15 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             }
 
             let finalFont = makeNSFont(family: family, size: max(DynamicFontSizer.defaultMinFontSize, optimalSize))
-            textView.typingAttributes = [.font: finalFont, .foregroundColor: color]
+            let para = NSMutableParagraphStyle()
+            para.alignment = latestCentered ? .center : .left
+            textView.typingAttributes = [.font: finalFont, .foregroundColor: color, .paragraphStyle: para]
             if let storage = textView.textStorage, storage.length > 0 {
                 let fullRange = NSRange(location: 0, length: storage.length)
                 storage.beginEditing()
                 storage.addAttribute(.font, value: finalFont, range: fullRange)
                 storage.addAttribute(.foregroundColor, value: color, range: fullRange)
+                storage.addAttribute(.paragraphStyle, value: para, range: fullRange)
                 storage.endEditing()
             }
         }

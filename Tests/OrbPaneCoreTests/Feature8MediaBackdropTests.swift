@@ -116,6 +116,18 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(CanvasRotationMath.normalizedDegrees(375), 15, accuracy: 0.001)
         XCTAssertEqual(CanvasRotationMath.normalizedDegrees(-15), 345, accuracy: 0.001)
         XCTAssertEqual(CanvasRotationMath.normalizedDegrees(-360), 0, accuracy: 0.001)
+
+        // Shape text cavity bounds stay inside shape border and scale when shape is enlarged/shrunk
+        let smallSize = CGSize(width: 180, height: 150)
+        let largeSize = CGSize(width: 480, height: 360)
+        for kind in CanvasShapeKind.allCases {
+            let smallCavity = kind.textCavityRect(in: smallSize)
+            let largeCavity = kind.textCavityRect(in: largeSize)
+            XCTAssertTrue(CGRect(origin: .zero, size: smallSize).contains(smallCavity))
+            XCTAssertTrue(CGRect(origin: .zero, size: largeSize).contains(largeCavity))
+            XCTAssertGreaterThan(largeCavity.width, smallCavity.width)
+            XCTAssertGreaterThan(largeCavity.height, smallCavity.height)
+        }
     }
 
     func testWindowListFormatterSortsAlphabeticallyAndDisambiguatesIdenticalLabels() {
