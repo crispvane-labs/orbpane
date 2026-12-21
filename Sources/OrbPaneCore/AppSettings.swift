@@ -1,0 +1,200 @@
+import Foundation
+
+public enum AppearanceMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case auto
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .auto: return "Auto mode"
+        case .light: return "Light mode"
+        case .dark: return "Dark mode"
+        }
+    }
+}
+
+public enum CaptureMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case customRegion
+    case appWindow
+    case fullScreen
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .customRegion: return "Custom Region"
+        case .appWindow: return "App Window"
+        case .fullScreen: return "Full Screen"
+        }
+    }
+}
+
+public enum YouTubeResolution: String, Codable, CaseIterable, Sendable, Identifiable {
+    case uhd4K
+    case hd1080p
+    case hd720p
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .uhd4K: return "4K UHD (3840 × 2160)"
+        case .hd1080p: return "1080p HD (1920 × 1080)"
+        case .hd720p: return "720p HD (1280 × 720)"
+        }
+    }
+
+    public var width: Int {
+        switch self {
+        case .uhd4K: return 3840
+        case .hd1080p: return 1920
+        case .hd720p: return 1280
+        }
+    }
+
+    public var height: Int {
+        switch self {
+        case .uhd4K: return 2160
+        case .hd1080p: return 1080
+        case .hd720p: return 720
+        }
+    }
+
+    public var targetVideoBitrate: Int {
+        switch self {
+        case .uhd4K: return 40_000_000
+        case .hd1080p: return 12_000_000
+        case .hd720p: return 7_500_000
+        }
+    }
+}
+
+public enum PiPShape: String, Codable, CaseIterable, Sendable, Identifiable {
+    case circle
+    case roundedRectangle
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .circle: return "Circle"
+        case .roundedRectangle: return "Rounded Rectangle"
+        }
+    }
+}
+
+public enum PiPBackgroundMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case transparentPersonOnly
+    case solidColor
+    case originalCamera
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .transparentPersonOnly: return "Transparent (Person Only)"
+        case .solidColor: return "Solid Color"
+        case .originalCamera: return "Original Camera"
+        }
+    }
+}
+
+public enum CanvasMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case screenCapture
+    case textMode
+    case mediaBackdrop
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .screenCapture: return "Screen Capture"
+        case .textMode: return "Text Mode"
+        case .mediaBackdrop: return "Media Backdrop"
+        }
+    }
+}
+
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var appearanceMode: AppearanceMode
+    public var captureMode: CaptureMode
+    public var youtubeResolution: YouTubeResolution
+    public var recordSystemAudio: Bool
+    public var recordMicrophone: Bool
+
+    public var virtualPointerEnabled: Bool
+    public var virtualPointerScale: Double
+    public var virtualPointerColorHex: String
+
+    public var keystrokeHUDEnabled: Bool
+    public var keystrokeHUDFadeSeconds: Double
+
+    public var pipEnabled: Bool
+    public var pipShape: PiPShape
+    public var pipBackgroundMode: PiPBackgroundMode
+    public var pipSolidColorHex: String
+    public var pipNormalizedX: Double
+    public var pipNormalizedY: Double
+    public var pipNormalizedWidth: Double
+    public var pipNormalizedHeight: Double
+
+    public var canvasMode: CanvasMode
+    public var textFontFamily: String
+    public var textFontColorHex: String
+
+    public var captionsEnabled: Bool
+    public var captionsConsentGranted: Bool
+
+    public init(
+        appearanceMode: AppearanceMode = .auto,
+        captureMode: CaptureMode = .fullScreen,
+        youtubeResolution: YouTubeResolution = .hd1080p,
+        recordSystemAudio: Bool = true,
+        recordMicrophone: Bool = true,
+        virtualPointerEnabled: Bool = true,
+        virtualPointerScale: Double = 1.5,
+        virtualPointerColorHex: String = "#000000",
+        keystrokeHUDEnabled: Bool = true,
+        keystrokeHUDFadeSeconds: Double = 2.0,
+        pipEnabled: Bool = true,
+        pipShape: PiPShape = .circle,
+        pipBackgroundMode: PiPBackgroundMode = .transparentPersonOnly,
+        pipSolidColorHex: String = "#000000",
+        pipNormalizedX: Double = 0.78,
+        pipNormalizedY: Double = 0.72,
+        pipNormalizedWidth: Double = 0.18,
+        pipNormalizedHeight: Double = 0.24,
+        canvasMode: CanvasMode = .screenCapture,
+        textFontFamily: String = "System Sans",
+        textFontColorHex: String = "#000000",
+        captionsEnabled: Bool = false,
+        captionsConsentGranted: Bool = false
+    ) {
+        self.appearanceMode = appearanceMode
+        self.captureMode = captureMode
+        self.youtubeResolution = youtubeResolution
+        self.recordSystemAudio = recordSystemAudio
+        self.recordMicrophone = recordMicrophone
+        self.virtualPointerEnabled = virtualPointerEnabled
+        self.virtualPointerScale = min(max(virtualPointerScale, 1.0), 4.0)
+        self.virtualPointerColorHex = virtualPointerColorHex
+        self.keystrokeHUDEnabled = keystrokeHUDEnabled
+        self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
+        self.pipEnabled = pipEnabled
+        self.pipShape = pipShape
+        self.pipBackgroundMode = pipBackgroundMode
+        self.pipSolidColorHex = pipSolidColorHex
+        self.pipNormalizedX = min(max(pipNormalizedX, 0.0), 0.95)
+        self.pipNormalizedY = min(max(pipNormalizedY, 0.0), 0.95)
+        self.pipNormalizedWidth = min(max(pipNormalizedWidth, 0.08), 0.6)
+        self.pipNormalizedHeight = min(max(pipNormalizedHeight, 0.08), 0.6)
+        self.canvasMode = canvasMode
+        self.textFontFamily = textFontFamily
+        self.textFontColorHex = textFontColorHex
+        self.captionsEnabled = captionsEnabled
+        self.captionsConsentGranted = captionsConsentGranted
+    }
+}

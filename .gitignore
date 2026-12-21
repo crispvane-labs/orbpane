@@ -1,0 +1,32 @@
+# macOS & Xcode
+.DS_Store
+*.swp
+*.swo
+*~
+.build/
+.swiftpm/
+DerivedData/
+build/
+dist/
+*.xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+
+# Signing, Secrets & Environment
+.env
+.env.*
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keystore
+*.jks
+secrets/
+
+# Test & Temporary Artifacts
+*.log
+*.mp4
+*.mov
+*.srt
+*.vtt

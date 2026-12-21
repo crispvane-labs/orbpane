@@ -1,0 +1,188 @@
+import SwiftUI
+import OrbPaneCore
+
+public struct MainRecorderView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject public var settingsStore: AppSettingsStore
+    public let onOpenSettings: () -> Void
+    public let onAppearanceChanged: (AppearanceMode) -> Void
+
+    public init(
+        settingsStore: AppSettingsStore,
+        onOpenSettings: @escaping () -> Void,
+        onAppearanceChanged: @escaping (AppearanceMode) -> Void
+    ) {
+        self.settingsStore = settingsStore
+        self.onOpenSettings = onOpenSettings
+        self.onAppearanceChanged = onAppearanceChanged
+    }
+
+    public var body: some View {
+        let palette = MonochromePalette.forColorScheme(colorScheme)
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                headerSection(palette: palette)
+                captureModeSection(palette: palette)
+                resolutionSection(palette: palette)
+                audioAndOverlaySection(palette: palette)
+                canvasModeSection(palette: palette)
+                appearanceQuickSection(palette: palette)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(palette.windowBackground)
+        .foregroundStyle(palette.primaryText)
+        .frame(minWidth: 740, minHeight: 560)
+    }
+
+    private func headerSection(palette: MonochromePalette) -> some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("OrbPane")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(palette.primaryText)
+                Text("Local-first macOS screen recorder — Feature 1 Shell & Persistent Settings")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.secondaryText)
+            }
+            Spacer()
+            MonochromeButton("Open Settings", isActive: false, action: onOpenSettings)
+        }
+    }
+
+    private func captureModeSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Capture Mode (Remembered Across Launches)", palette: palette) {
+            HStack(spacing: 10) {
+                ForEach(CaptureMode.allCases) { mode in
+                    MonochromeButton(
+                        mode.displayTitle,
+                        isActive: settingsStore.settings.captureMode == mode
+                    ) {
+                        settingsStore.settings.captureMode = mode
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolutionSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "YouTube Export Resolution (MP4 H.264 Fast-Start Default)", palette: palette) {
+            HStack(spacing: 10) {
+                ForEach(YouTubeResolution.allCases) { res in
+                    MonochromeButton(
+                        res.displayTitle,
+                        isActive: settingsStore.settings.youtubeResolution == res
+                    ) {
+                        settingsStore.settings.youtubeResolution = res
+                    }
+                }
+            }
+        }
+    }
+
+    private func audioAndOverlaySection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Audio & Overlays", palette: palette) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    MonochromeButton(
+                        "System Audio",
+                        isActive: settingsStore.settings.recordSystemAudio
+                    ) {
+                        settingsStore.settings.recordSystemAudio.toggle()
+                    }
+                    MonochromeButton(
+                        "Microphone",
+                        isActive: settingsStore.settings.recordMicrophone
+                    ) {
+                        settingsStore.settings.recordMicrophone.toggle()
+                    }
+                    MonochromeButton(
+                        "Virtual Pointer",
+                        isActive: settingsStore.settings.virtualPointerEnabled
+                    ) {
+                        settingsStore.settings.virtualPointerEnabled.toggle()
+                    }
+                    MonochromeButton(
+                        "2s Keystroke HUD",
+                        isActive: settingsStore.settings.keystrokeHUDEnabled
+                    ) {
+                        settingsStore.settings.keystrokeHUDEnabled.toggle()
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    MonochromeButton(
+                        "PiP Webcam Bubble",
+                        isActive: settingsStore.settings.pipEnabled
+                    ) {
+                        settingsStore.settings.pipEnabled.toggle()
+                    }
+                    MonochromeButton(
+                        "AI Captions (BYOK)",
+                        isActive: settingsStore.settings.captionsEnabled
+                    ) {
+                        settingsStore.settings.captionsEnabled.toggle()
+                    }
+                }
+            }
+        }
+    }
+
+    private func canvasModeSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Studio Canvas Mode Behind PiP Bubble", palette: palette) {
+            HStack(spacing: 10) {
+                ForEach(CanvasMode.allCases) { mode in
+                    MonochromeButton(
+                        mode.displayTitle,
+                        isActive: settingsStore.settings.canvasMode == mode
+                    ) {
+                        settingsStore.settings.canvasMode = mode
+                    }
+                }
+            }
+        }
+    }
+
+    private func appearanceQuickSection(palette: MonochromePalette) -> some View {
+        sectionBox(title: "Appearance (Synced with Settings → Switch Light/Dark modes)", palette: palette) {
+            HStack(spacing: 10) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    MonochromeButton(
+                        mode.displayTitle,
+                        isActive: settingsStore.settings.appearanceMode == mode
+                    ) {
+                        settingsStore.settings.appearanceMode = mode
+                        onAppearanceChanged(mode)
+                    }
+                }
+                Spacer()
+                MonochromeButton("Reset Defaults", isActive: false) {
+                    settingsStore.resetToDefaults()
+                    onAppearanceChanged(settingsStore.settings.appearanceMode)
+                }
+            }
+        }
+    }
+
+    private func sectionBox<Content: View>(
+        title: String,
+        palette: MonochromePalette,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(palette.primaryText)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.windowBackground)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(palette.borderColor, lineWidth: 1)
+        )
+    }
+}

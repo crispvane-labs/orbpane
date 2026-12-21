@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>OrbPane</string>
+    <key>CFBundleExecutable</key>
+    <string>OrbPane</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.crispvanelabs.orbpane</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>OrbPane</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.video</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <key>NSCameraUsageDescription</key>
+    <string>OrbPane uses your camera solely to display your Picture-in-Picture webcam bubble and perform on-device person segmentation.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OrbPane uses your microphone to record voice narration alongside your screen recording and optional AI captions.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>OrbPane captures your selected display, window, or custom region to create local screen recordings.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
