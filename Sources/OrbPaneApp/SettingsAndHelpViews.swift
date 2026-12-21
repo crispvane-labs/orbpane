@@ -106,6 +106,10 @@ public struct SettingsWindowView: View {
                                 onAppearanceChanged(mode)
                             }
                         }
+                        MonochromeButton("Reset", isActive: false) {
+                            settingsStore.settings.appearanceMode = .auto
+                            onAppearanceChanged(.auto)
+                        }
                     }
                 }
 

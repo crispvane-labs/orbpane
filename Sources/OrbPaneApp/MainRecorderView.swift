@@ -31,15 +31,14 @@ public struct MainRecorderView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerSection(palette: palette)
-                recordingControlsSection(palette: palette)
                 captureModeSection(palette: palette)
+                pipBubbleSection(palette: palette)
                 resolutionSection(palette: palette)
                 virtualPointerSection(palette: palette)
                 keystrokeHUDSection(palette: palette)
-                pipBubbleSection(palette: palette)
                 audioAndOverlaySection(palette: palette)
                 canvasModeSection(palette: palette)
-                appearanceQuickSection(palette: palette)
+                recordingControlsSection(palette: palette)
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,7 +62,18 @@ public struct MainRecorderView: View {
                     .foregroundStyle(palette.secondaryText)
             }
             Spacer()
-            MonochromeButton("Open Settings", isActive: false, action: onOpenSettings)
+            if captureEngine.isRecording {
+                MonochromeButton(
+                    "Stop Recording (\(captureEngine.formattedElapsedTime))",
+                    isActive: true
+                ) {
+                    Task { await captureEngine.stopRecording() }
+                }
+            } else {
+                MonochromeButton("Start Recording", isActive: false) {
+                    Task { await captureEngine.startRecording(settings: settingsStore.settings) }
+                }
+            }
         }
     }
 
@@ -71,19 +81,6 @@ public struct MainRecorderView: View {
         sectionBox(title: "Recording Controls & Output", palette: palette) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    if captureEngine.isRecording {
-                        MonochromeButton(
-                            "Stop Recording (\(captureEngine.formattedElapsedTime))",
-                            isActive: true
-                        ) {
-                            Task { await captureEngine.stopRecording() }
-                        }
-                    } else {
-                        MonochromeButton("Start Recording", isActive: false) {
-                            Task { await captureEngine.startRecording(settings: settingsStore.settings) }
-                        }
-                    }
-
                     MonochromeButton("Refresh Sources", isActive: false) {
                         Task { await captureEngine.refreshSources() }
                     }
@@ -534,27 +531,6 @@ public struct MainRecorderView: View {
                 Text("Open Studio Canvas to switch between Text Mode (scrollable auto-scaling rich note behind the pinned PiP bubble) and Media Backdrop (insert images or playable videos behind the PiP bubble).")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.secondaryText)
-            }
-        }
-    }
-
-    private func appearanceQuickSection(palette: MonochromePalette) -> some View {
-        sectionBox(title: "Appearance (Synced with Settings → Switch Light/Dark modes)", palette: palette) {
-            HStack(spacing: 10) {
-                ForEach(AppearanceMode.allCases) { mode in
-                    MonochromeButton(
-                        mode.displayTitle,
-                        isActive: settingsStore.settings.appearanceMode == mode
-                    ) {
-                        settingsStore.settings.appearanceMode = mode
-                        onAppearanceChanged(mode)
-                    }
-                }
-                Spacer()
-                MonochromeButton("Reset Defaults", isActive: false) {
-                    settingsStore.resetToDefaults()
-                    onAppearanceChanged(settingsStore.settings.appearanceMode)
-                }
             }
         }
     }

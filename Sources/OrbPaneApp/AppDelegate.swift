@@ -263,6 +263,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         applyAppearance(mode)
     }
 
+    @objc private func resetAppearanceModeMenuItem(_ sender: NSMenuItem) {
+        settingsStore.settings.appearanceMode = .auto
+        applyAppearance(.auto)
+    }
+
+    @objc private func resetAllDefaultsMenuItem(_ sender: NSMenuItem) {
+        settingsStore.resetToDefaults()
+        applyAppearance(settingsStore.settings.appearanceMode)
+    }
+
     public func applyAppearance(_ mode: AppearanceMode) {
         switch mode {
         case .auto:
@@ -279,7 +289,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         for (mode, item) in appearanceMenuItems {
             let isActive = (mode == activeMode)
             item.title = ButtonTitleFormatter.format(mode.displayTitle, isActiveOrPressed: isActive)
-            item.state = isActive ? .on : .off
+            item.state = .off
         }
     }
 
@@ -369,6 +379,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             appearanceSubmenu.addItem(modeItem)
             appearanceMenuItems[mode] = modeItem
         }
+        appearanceSubmenu.addItem(.separator())
+        let resetAppearanceItem = NSMenuItem(
+            title: "Reset",
+            action: #selector(resetAppearanceModeMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        resetAppearanceItem.target = self
+        appearanceSubmenu.addItem(resetAppearanceItem)
+
         appearanceSubmenuItem.submenu = appearanceSubmenu
         settingsMenu.addItem(appearanceSubmenuItem)
         settingsMenu.addItem(.separator())
@@ -376,6 +395,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let openSettingsItem = NSMenuItem(title: "Open Settings Window…", action: #selector(showSettingsWindow), keyEquivalent: "")
         openSettingsItem.target = self
         settingsMenu.addItem(openSettingsItem)
+
+        let resetDefaultsItem = NSMenuItem(title: "Reset All Defaults", action: #selector(resetAllDefaultsMenuItem(_:)), keyEquivalent: "")
+        resetDefaultsItem.target = self
+        settingsMenu.addItem(resetDefaultsItem)
         settingsMenuItem.submenu = settingsMenu
         mainMenu.addItem(settingsMenuItem)
 
