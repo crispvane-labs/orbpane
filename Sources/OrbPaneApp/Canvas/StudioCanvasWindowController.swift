@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import AVKit
+import WebKit
 import OrbPaneCore
 
 @MainActor
@@ -32,6 +34,7 @@ public final class StudioCanvasWindowController {
         let rootView = StudioCanvasRootView(
             settingsStore: settingsStore,
             captureEngine: captureEngine,
+            pipEngine: captureEngine.pipEngine,
             noteController: noteController,
             mediaController: mediaController,
             getWindowID: { [weak self] in self?.windowID },
@@ -58,14 +61,15 @@ private struct StudioCanvasRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var captureEngine: ScreenCaptureEngine
+    @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var noteController: NoteCanvasController
     @ObservedObject var mediaController: MediaBackdropController
     let getWindowID: () -> CGWindowID?
     let onOpenSettings: () -> Void
 
-    @State private var dragStartNormX: Double?
-    @State private var dragStartNormY: Double?
-    @State private var resizeStartWidth: Double?
+    @State private var showYouTubePrompt: Bool = false
+    @State private var youtubeURLInput: String = ""
+    @State private var youtubeError: String?
 
     var body: some View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
@@ -107,6 +111,10 @@ private struct StudioCanvasRootView: View {
                     MonochromeButton("Insert Video…", isActive: false) {
                         noteController.insertVideoFromPanel()
                     }
+                    MonochromeButton("Insert YouTube…", isActive: showYouTubePrompt) {
+                        youtubeError = nil
+                        showYouTubePrompt.toggle()
+                    }
                     MonochromeButton("Clear Note", isActive: false) {
                         noteController.clearNote()
                     }
@@ -145,7 +153,38 @@ private struct StudioCanvasRootView: View {
             .background(palette.windowBackground)
             .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
 
-            // Main Canvas Viewport: Text Mode OR Media Backdrop behind Pinned PiP Webcam Bubble
+            if showYouTubePrompt && settingsStore.settings.canvasMode == .textMode {
+                HStack(spacing: 10) {
+                    TextField("Paste YouTube URL (e.g. https://www.youtube.com/watch?v=...)", text: $youtubeURLInput)
+                        .textFieldStyle(.roundedBorder)
+                    MonochromeButton("Embed YouTube", isActive: true) {
+                        if noteController.insertYouTubeURL(youtubeURLInput) {
+                            youtubeURLInput = ""
+                            youtubeError = nil
+                            showYouTubePrompt = false
+                        } else {
+                            youtubeError = "Invalid YouTube URL. Paste a valid youtube.com or youtu.be link."
+                        }
+                    }
+                    MonochromeButton("Cancel", isActive: false) {
+                        showYouTubePrompt = false
+                        youtubeError = nil
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(palette.windowBackground)
+                .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
+
+                if let ytErr = youtubeError {
+                    Text(ytErr)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .padding(.vertical, 4)
+                }
+            }
+
+            // Main Canvas Viewport: Text Mode + Draggable Embedded Objects OR Media Backdrop, under Live Pinned PiP Bubble
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     if settingsStore.settings.canvasMode == .mediaBackdrop {
@@ -157,15 +196,33 @@ private struct StudioCanvasRootView: View {
                             colorScheme: colorScheme
                         )
                         .frame(width: geo.size.width, height: geo.size.height)
+
+                        // Blogger/Squarespace-style draggable & resizable embedded objects (360° text wrap)
+                        ForEach(noteController.embeddedObjects) { obj in
+                            DraggableEmbeddedObjectView(
+                                object: obj,
+                                scrollOffsetY: noteController.scrollOffsetY,
+                                canvasSize: geo.size,
+                                noteController: noteController,
+                                palette: palette
+                            )
+                        }
                     }
 
                     if settingsStore.settings.pipEnabled {
-                        pinnedPiPBubble(in: geo.size, palette: palette)
+                        LiveDraggablePiPBubbleView(
+                            canvasSize: geo.size,
+                            settingsStore: settingsStore,
+                            pipEngine: pipEngine,
+                            noteController: noteController,
+                            palette: palette
+                        )
                     }
                 }
+                .coordinateSpace(name: "studioCanvas")
+                .clipped()
             }
 
-            // Bottom video transport controls when a video is loaded in Media Backdrop mode
             if settingsStore.settings.canvasMode == .mediaBackdrop && mediaController.mediaKind.isVideo {
                 HStack(spacing: 10) {
                     MonochromeButton(
@@ -209,9 +266,9 @@ private struct StudioCanvasRootView: View {
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
         .task {
-            if settingsStore.settings.pipEnabled && !captureEngine.pipEngine.isRunning {
-                captureEngine.pipEngine.syncConfig(from: settingsStore.settings)
-                await captureEngine.pipEngine.start()
+            if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
+                pipEngine.syncConfig(from: settingsStore.settings)
+                await pipEngine.start()
             }
         }
     }
@@ -226,6 +283,7 @@ private struct StudioCanvasRootView: View {
                 if let img = mediaController.loadedImage {
                     Image(nsImage: img)
                         .resizable()
+                        .interpolation(.high)
                         .scaledToFit()
                         .frame(width: size.width, height: size.height)
                 }
@@ -258,17 +316,36 @@ private struct StudioCanvasRootView: View {
         }
         .frame(width: size.width, height: size.height)
     }
+}
 
-    private func pinnedPiPBubble(in canvasSize: CGSize, palette: MonochromePalette) -> some View {
-        let side = max(120, min(settingsStore.settings.pipNormalizedWidth * canvasSize.width, settingsStore.settings.pipNormalizedHeight * canvasSize.height))
+/// Dedicated live-observing PiP bubble overlay inside Studio Canvas so 30 fps webcam frames,
+/// free repositioning anywhere on the canvas, and corner resizing work smoothly in real time.
+private struct LiveDraggablePiPBubbleView: View {
+    let canvasSize: CGSize
+    @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject var pipEngine: WebcamPiPEngine
+    @ObservedObject var noteController: NoteCanvasController
+    let palette: MonochromePalette
+
+    @State private var dragStartX: CGFloat?
+    @State private var dragStartY: CGFloat?
+    @State private var resizeStartSide: CGFloat?
+
+    var body: some View {
+        let side = max(110, min(520, min(settingsStore.settings.pipNormalizedWidth * canvasSize.width, settingsStore.settings.pipNormalizedHeight * canvasSize.height)))
         let showPagingControls = (settingsStore.settings.canvasMode == .textMode) && noteController.hasOverflowPages
         let accessoryWidth: CGFloat = showPagingControls ? 84 : 0
         let totalWidth = side + accessoryWidth
-        let bubbleX = min(max(accessoryWidth, settingsStore.settings.pipNormalizedX * canvasSize.width), max(accessoryWidth, canvasSize.width - side))
-        let groupX = max(0, bubbleX - accessoryWidth)
-        let posY = min(max(0, settingsStore.settings.pipNormalizedY * canvasSize.height), max(0, canvasSize.height - side))
 
-        return HStack(alignment: .center, spacing: 8) {
+        let rawBubbleX = settingsStore.settings.pipNormalizedX * canvasSize.width
+        let bubbleX = min(max(accessoryWidth, rawBubbleX), max(accessoryWidth, canvasSize.width - side))
+        let groupLeftX = max(0, bubbleX - accessoryWidth)
+        let topY = min(max(0, settingsStore.settings.pipNormalizedY * canvasSize.height), max(0, canvasSize.height - side))
+
+        let centerX = groupLeftX + totalWidth / 2.0
+        let centerY = topY + side / 2.0
+
+        HStack(alignment: .center, spacing: 8) {
             if showPagingControls {
                 VStack(spacing: 8) {
                     MonochromeButton("Prev", isActive: false) {
@@ -283,9 +360,10 @@ private struct StudioCanvasRootView: View {
 
             ZStack(alignment: .bottomTrailing) {
                 Group {
-                    if let cg = captureEngine.pipEngine.previewImage {
+                    if let cg = pipEngine.previewImage {
                         Image(decorative: cg, scale: 1.0)
                             .resizable()
+                            .interpolation(.high)
                             .scaledToFill()
                     } else {
                         ZStack {
@@ -305,66 +383,238 @@ private struct StudioCanvasRootView: View {
                     }
                 }
                 .frame(width: side, height: side)
-                .gesture(
-                    DragGesture()
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
                         .onChanged { value in
-                            if dragStartNormX == nil {
-                                dragStartNormX = settingsStore.settings.pipNormalizedX
-                                dragStartNormY = settingsStore.settings.pipNormalizedY
+                            if dragStartX == nil {
+                                dragStartX = bubbleX
+                                dragStartY = topY
                             }
-                            let baseX = dragStartNormX ?? settingsStore.settings.pipNormalizedX
-                            let baseY = dragStartNormY ?? settingsStore.settings.pipNormalizedY
-                            let nextX = baseX + Double(value.translation.width / max(canvasSize.width, 1))
-                            let nextY = baseY + Double(value.translation.height / max(canvasSize.height, 1))
-                            let clamped = NormalizedPiPRect(
-                                x: nextX,
-                                y: nextY,
-                                width: settingsStore.settings.pipNormalizedWidth,
-                                height: settingsStore.settings.pipNormalizedHeight
-                            )
-                            settingsStore.settings.pipNormalizedX = clamped.x
-                            settingsStore.settings.pipNormalizedY = clamped.y
+                            let startX = dragStartX ?? bubbleX
+                            let startY = dragStartY ?? topY
+                            let newX = min(max(accessoryWidth, startX + value.translation.width), max(accessoryWidth, canvasSize.width - side))
+                            let newY = min(max(0, startY + value.translation.height), max(0, canvasSize.height - side))
+                            settingsStore.settings.pipNormalizedX = Double(newX / max(canvasSize.width, 1))
+                            settingsStore.settings.pipNormalizedY = Double(newY / max(canvasSize.height, 1))
+                            noteController.refreshExclusionAndFont?()
                         }
                         .onEnded { _ in
-                            dragStartNormX = nil
-                            dragStartNormY = nil
+                            dragStartX = nil
+                            dragStartY = nil
                         }
                 )
 
+                // Explicit high-priority bottom-right resize handle
                 Circle()
                     .fill(palette.buttonBackground)
                     .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 26, height: 26)
                     .overlay(
                         Text("⤢")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(palette.buttonForeground)
                     )
-                    .gesture(
-                        DragGesture()
+                    .contentShape(Circle())
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
                             .onChanged { value in
-                                if resizeStartWidth == nil {
-                                    resizeStartWidth = settingsStore.settings.pipNormalizedWidth
+                                if resizeStartSide == nil {
+                                    resizeStartSide = side
                                 }
-                                let delta = max(value.translation.width, value.translation.height) / max(canvasSize.width, 1)
-                                let nextW = (resizeStartWidth ?? 0.2) + Double(delta)
-                                let clamped = NormalizedPiPRect(
-                                    x: settingsStore.settings.pipNormalizedX,
-                                    y: settingsStore.settings.pipNormalizedY,
-                                    width: nextW,
-                                    height: nextW * Double(canvasSize.width / max(canvasSize.height, 1))
-                                )
-                                settingsStore.settings.pipNormalizedWidth = clamped.width
-                                settingsStore.settings.pipNormalizedHeight = clamped.height
+                                let delta = max(value.translation.width, value.translation.height)
+                                let newSide = min(520, max(110, (resizeStartSide ?? side) + delta))
+                                settingsStore.settings.pipNormalizedWidth = Double(newSide / max(canvasSize.width, 1))
+                                settingsStore.settings.pipNormalizedHeight = Double(newSide / max(canvasSize.height, 1))
+                                noteController.refreshExclusionAndFont?()
                             }
                             .onEnded { _ in
-                                resizeStartWidth = nil
+                                resizeStartSide = nil
                             }
                     )
             }
             .frame(width: side, height: side)
         }
         .frame(width: totalWidth, height: side)
-        .offset(x: groupX, y: posY)
+        .position(x: centerX, y: centerY)
+    }
+}
+
+/// Blogger / WordPress / Squarespace-style draggable & resizable embedded image, local video,
+/// or YouTube embed that moves typed text 360° out of its way in real time.
+private struct DraggableEmbeddedObjectView: View {
+    let object: CanvasEmbeddedObject
+    let scrollOffsetY: CGFloat
+    let canvasSize: CGSize
+    @ObservedObject var noteController: NoteCanvasController
+    let palette: MonochromePalette
+
+    @State private var dragStartDocX: CGFloat?
+    @State private var dragStartDocY: CGFloat?
+    @State private var resizeStartW: CGFloat?
+    @State private var resizeStartH: CGFloat?
+    @State private var isPlayingLocalVideo: Bool = false
+
+    var body: some View {
+        let screenY = object.docY - scrollOffsetY
+        let centerX = object.docX + object.width / 2.0
+        let centerY = screenY + object.height / 2.0
+
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                // Crisp drag handle bar (click & hold anywhere on bar or image to move!)
+                HStack(spacing: 6) {
+                    Text(headerTitle)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                        .lineLimit(1)
+                    Spacer()
+                    if case .video = object.kind, let player = noteController.videoPlayers[object.id] {
+                        Button(isPlayingLocalVideo ? "Pause" : "Play") {
+                            if isPlayingLocalVideo {
+                                player.pause()
+                            } else {
+                                player.play()
+                            }
+                            isPlayingLocalVideo.toggle()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                    }
+                    Button("×") {
+                        noteController.removeObject(id: object.id)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(palette.buttonForeground)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(palette.buttonBackground)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
+
+                // Media content upscaled to highest possible quality
+                mediaBody
+                    .frame(width: object.width, height: max(60, object.height - 24))
+                    .clipped()
+            }
+            .frame(width: object.width, height: object.height)
+            .background(palette.windowBackground)
+            .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1.5))
+
+            // Corner resize handle (upscales smoothly while keeping aspect ratio)
+            Circle()
+                .fill(palette.buttonBackground)
+                .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                .frame(width: 24, height: 24)
+                .overlay(
+                    Text("⤢")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                )
+                .contentShape(Circle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+                        .onChanged { value in
+                            if resizeStartW == nil {
+                                resizeStartW = object.width
+                                resizeStartH = object.height
+                            }
+                            let baseW = resizeStartW ?? object.width
+                            let baseH = resizeStartH ?? object.height
+                            let ratio = baseH / max(baseW, 1)
+                            let nextW = min(max(baseW + value.translation.width, 160), max(200, canvasSize.width - 40))
+                            let nextH = min(max(nextW * ratio, 110), 720)
+                            noteController.updateObjectFrame(
+                                id: object.id,
+                                docX: object.docX,
+                                docY: object.docY,
+                                width: nextW,
+                                height: nextH
+                            )
+                        }
+                        .onEnded { _ in
+                            resizeStartW = nil
+                            resizeStartH = nil
+                        }
+                )
+        }
+        .frame(width: object.width, height: object.height)
+        .position(x: centerX, y: centerY)
+    }
+
+    private var headerTitle: String {
+        switch object.kind {
+        case .image(let url): return "Drag Image — \(url.lastPathComponent)"
+        case .video(let url): return "Drag Video — \(url.lastPathComponent)"
+        case .youtube(let id, _, _): return "Drag YouTube — \(id)"
+        }
+    }
+
+    @ViewBuilder
+    private var mediaBody: some View {
+        switch object.kind {
+        case .image:
+            if let nsImg = noteController.highResImages[object.id] {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .scaledToFit()
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(moveGesture)
+            }
+        case .video:
+            if let player = noteController.videoPlayers[object.id] {
+                CanvasAVPlayerRepresentable(player: player)
+            }
+        case .youtube(_, let embedURL, _):
+            YouTubeEmbedWebView(url: embedURL)
+        }
+    }
+
+    private var moveGesture: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+            .onChanged { value in
+                if dragStartDocX == nil {
+                    dragStartDocX = object.docX
+                    dragStartDocY = object.docY
+                }
+                let startX = dragStartDocX ?? object.docX
+                let startY = dragStartDocY ?? object.docY
+                let nextX = min(max(0, startX + value.translation.width), max(0, canvasSize.width - object.width))
+                let nextY = max(0, startY + value.translation.height)
+                noteController.updateObjectFrame(
+                    id: object.id,
+                    docX: nextX,
+                    docY: nextY,
+                    width: object.width,
+                    height: object.height
+                )
+            }
+            .onEnded { _ in
+                dragStartDocX = nil
+                dragStartDocY = nil
+            }
+    }
+}
+
+private struct YouTubeEmbedWebView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsAirPlayForMediaPlayback = false
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        if nsView.url != url {
+            nsView.load(URLRequest(url: url))
+        }
     }
 }

@@ -79,6 +79,34 @@ final class Feature7TextModeTests: XCTestCase {
         XCTAssertTrue(DynamicFontSizer.doesOverflowSinglePage(fontSize: 17.0, usedHeight: 615, availableHeight: 600))
     }
 
+    func testYouTubeURLParserAndEmbeddedObjectExclusionRect() {
+        let watch = YouTubeURLParser.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        XCTAssertEqual(watch?.videoID, "dQw4w9WgXcQ")
+        XCTAssertEqual(watch?.embedURL.absoluteString, "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&modestbranding=1")
+
+        let short = YouTubeURLParser.parse("https://youtu.be/dQw4w9WgXcQ?t=10")
+        XCTAssertEqual(short?.videoID, "dQw4w9WgXcQ")
+
+        let shorts = YouTubeURLParser.parse("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+        XCTAssertEqual(shorts?.videoID, "dQw4w9WgXcQ")
+
+        XCTAssertNil(YouTubeURLParser.parse("https://example.com/not-youtube"))
+        XCTAssertNil(YouTubeURLParser.parse(""))
+
+        let obj = CanvasEmbeddedObject(
+            kind: .image(URL(fileURLWithPath: "/tmp/photo.png")),
+            docX: 100,
+            docY: 200,
+            width: 300,
+            height: 200
+        )
+        let excl = obj.documentExclusionRect(textContainerInset: CGSize(width: 24, height: 24), padding: 16)
+        XCTAssertEqual(excl.origin.x, 60, accuracy: 0.01)
+        XCTAssertEqual(excl.origin.y, 160, accuracy: 0.01)
+        XCTAssertEqual(excl.width, 332, accuracy: 0.01)
+        XCTAssertEqual(excl.height, 232, accuracy: 0.01)
+    }
+
     func testFontFamilyAndColorPresetsAvailable() {
         XCTAssertTrue(NoteFontFamily.allCases.contains(.systemSans))
         XCTAssertTrue(NoteFontFamily.allCases.contains(.serif))

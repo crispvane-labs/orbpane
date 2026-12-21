@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import AVFoundation
+import CoreImage
 import UniformTypeIdentifiers
 import OrbPaneCore
 
@@ -8,14 +9,20 @@ import OrbPaneCore
 public final class NoteCanvasController: ObservableObject {
     @Published public var currentFontSize: CGFloat = DynamicFontSizer.defaultMaxFontSize
     @Published public var hasOverflowPages: Bool = false
-    @Published public var embeddedMediaCount: Int = 0
+    @Published public var scrollOffsetY: CGFloat = 0
+    @Published public var embeddedObjects: [CanvasEmbeddedObject] = []
+
+    /// High-resolution Lanczos-upscaled NSImages cached by object ID
+    public var highResImages: [UUID: NSImage] = [:]
+    /// Live AVPlayers for embedded local videos cached by object ID
+    public var videoPlayers: [UUID: AVPlayer] = [:]
+
     weak var textView: NSTextView?
     weak var scrollView: NSScrollView?
     var refreshExclusionAndFont: (() -> Void)?
 
     public init() {}
 
-    @MainActor
     public func focusTopLeftCursor() {
         guard let tv = textView else { return }
         tv.window?.makeFirstResponder(tv)
@@ -24,49 +31,102 @@ public final class NoteCanvasController: ObservableObject {
         }
     }
 
-    @MainActor
     public func insertImageFromPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Insert Image into Note"
+        panel.title = "Insert Draggable High-Res Image"
         panel.allowedContentTypes = [.image, .png, .jpeg, .heic]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) else { return }
-        insertInlineImage(img)
+        guard panel.runModal() == .OK, let url = panel.url, let rawImg = NSImage(contentsOf: url) else { return }
+
+        let upscaled = Self.upscaleHighQuality(rawImg, targetLongEdge: 1920)
+        let aspect = max(0.3, min(3.0, rawImg.size.width / max(rawImg.size.height, 1)))
+        let width: CGFloat = 380
+        let height: CGFloat = (width / aspect).rounded()
+
+        let obj = CanvasEmbeddedObject(
+            kind: .image(url),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: width,
+            height: height
+        )
+        highResImages[obj.id] = upscaled
+        embeddedObjects.append(obj)
+        refreshExclusionAndFont?()
     }
 
-    @MainActor
     public func insertVideoFromPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Insert Embedded Video into Note"
+        panel.title = "Insert Draggable Embedded Video"
         panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { @MainActor in
-            let thumbnail = await generateVideoPosterImage(url: url)
-            insertInlineImage(thumbnail)
-        }
+
+        let player = AVPlayer(url: url)
+        let obj = CanvasEmbeddedObject(
+            kind: .video(url),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 420,
+            height: 236
+        )
+        videoPlayers[obj.id] = player
+        embeddedObjects.append(obj)
+        refreshExclusionAndFont?()
     }
 
-    @MainActor
+    public func insertYouTubeURL(_ rawURL: String) -> Bool {
+        guard let parsed = YouTubeURLParser.parse(rawURL) else {
+            return false
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .youtube(videoID: parsed.videoID, embedURL: parsed.embedURL, originalURL: rawURL),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 440,
+            height: 248
+        )
+        embeddedObjects.append(obj)
+        refreshExclusionAndFont?()
+        return true
+    }
+
+    public func updateObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        embeddedObjects[idx].docX = max(0, docX)
+        embeddedObjects[idx].docY = max(0, docY)
+        embeddedObjects[idx].width = min(max(width, 140), 960)
+        embeddedObjects[idx].height = min(max(height, 100), 720)
+        refreshExclusionAndFont?()
+    }
+
+    public func removeObject(id: UUID) {
+        videoPlayers[id]?.pause()
+        videoPlayers.removeValue(forKey: id)
+        highResImages.removeValue(forKey: id)
+        embeddedObjects.removeAll(where: { $0.id == id })
+        refreshExclusionAndFont?()
+    }
+
     public func clearNote() {
+        for p in videoPlayers.values { p.pause() }
+        videoPlayers.removeAll()
+        highResImages.removeAll()
+        embeddedObjects.removeAll()
         guard let tv = textView else { return }
         tv.textStorage?.setAttributedString(NSAttributedString(string: ""))
-        embeddedMediaCount = 0
         refreshExclusionAndFont?()
         focusTopLeftCursor()
     }
 
-    @MainActor
     public func pageUp() {
         scrollByPage(direction: -1)
     }
 
-    @MainActor
     public func pageDown() {
         scrollByPage(direction: 1)
     }
 
-    @MainActor
     private func scrollByPage(direction: Int) {
         guard let scrollView, let documentView = scrollView.documentView else { return }
         let viewportHeight = scrollView.contentView.bounds.height
@@ -93,80 +153,32 @@ public final class NoteCanvasController: ObservableObject {
 
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
+        scrollOffsetY = targetY
         refreshExclusionAndFont?()
     }
 
-    @MainActor
-    private func insertInlineImage(_ image: NSImage) {
-        guard let tv = textView else { return }
-        let maxDim: CGFloat = 340
-        let scale = min(1.0, maxDim / max(image.size.width, max(image.size.height, 1)))
-        let targetSize = NSSize(width: max(80, image.size.width * scale), height: max(60, image.size.height * scale))
-        let resized = NSImage(size: targetSize)
-        resized.lockFocus()
-        image.draw(in: NSRect(origin: .zero, size: targetSize))
-        resized.unlockFocus()
-
-        let attachment = NSTextAttachment()
-        attachment.image = resized
-        let attrStr = NSAttributedString(attachment: attachment)
-
-        let insertionRange = tv.selectedRange()
-        tv.textStorage?.beginEditing()
-        tv.textStorage?.insert(NSAttributedString(string: "\n"), at: insertionRange.location)
-        tv.textStorage?.insert(attrStr, at: insertionRange.location + 1)
-        tv.textStorage?.insert(NSAttributedString(string: "\n"), at: insertionRange.location + 2)
-        tv.textStorage?.endEditing()
-
-        embeddedMediaCount += 1
-        refreshExclusionAndFont?()
-        tv.setSelectedRange(NSRange(location: insertionRange.location + 3, length: 0))
-    }
-
-    private func generateVideoPosterImage(url: URL) async -> NSImage {
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        let posterCG: CGImage? = await withCheckedContinuation { cont in
-            generator.generateCGImageAsynchronously(for: .zero) { cg, _, _ in
-                cont.resume(returning: cg)
-            }
+    /// Upscales images to highest visual quality using CoreImage Lanczos resampling.
+    private static func upscaleHighQuality(_ image: NSImage, targetLongEdge: CGFloat) -> NSImage {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return image
         }
-        let size = NSSize(width: 320, height: 180)
-        let img = NSImage(size: size)
-        img.lockFocus()
-        if let cg = posterCG {
-            let nsImg = NSImage(cgImage: cg, size: size)
-            nsImg.draw(in: NSRect(origin: .zero, size: size))
-        } else {
-            NSColor.black.setFill()
-            NSRect(origin: .zero, size: size).fill()
+        let w = CGFloat(cgImage.width)
+        let h = CGFloat(cgImage.height)
+        let longEdge = max(w, h)
+        guard longEdge > 0, longEdge < targetLongEdge else {
+            return image
         }
-        // High-contrast play badge + filename strip
-        let badgeRect = NSRect(x: size.width / 2 - 28, y: size.height / 2 - 28, width: 56, height: 56)
-        NSColor.black.withAlphaComponent(0.85).setFill()
-        NSBezierPath(ovalIn: badgeRect).fill()
-        NSColor.white.setStroke()
-        let oval = NSBezierPath(ovalIn: badgeRect)
-        oval.lineWidth = 2.5
-        oval.stroke()
-
-        let playAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 26, weight: .bold),
-            .foregroundColor: NSColor.white
-        ]
-        ("▶" as NSString).draw(at: NSPoint(x: badgeRect.midX - 9, y: badgeRect.midY - 15), withAttributes: playAttrs)
-
-        let labelRect = NSRect(x: 0, y: 0, width: size.width, height: 26)
-        NSColor.black.withAlphaComponent(0.85).setFill()
-        labelRect.fill()
-        let nameAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        ("Video: \(url.lastPathComponent)" as NSString).draw(at: NSPoint(x: 8, y: 6), withAttributes: nameAttrs)
-        img.unlockFocus()
-        return img
+        let scale = min(3.0, targetLongEdge / longEdge)
+        let ciInput = CIImage(cgImage: cgImage)
+        let lanczos = ciInput.applyingFilter("CILanczosScaleTransform", parameters: [
+            kCIInputScaleKey: scale,
+            kCIInputAspectRatioKey: 1.0
+        ])
+        let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
+        guard let outCG = ciCtx.createCGImage(lanczos, from: lanczos.extent) else {
+            return image
+        }
+        return NSImage(cgImage: outCG, size: NSSize(width: lanczos.extent.width, height: lanczos.extent.height))
     }
 }
 
@@ -199,7 +211,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
 
         let textView = NSTextView()
         textView.isRichText = true
-        textView.importsGraphics = true
+        textView.importsGraphics = false
         textView.allowsUndo = true
         textView.isEditable = true
         textView.isSelectable = true
@@ -220,7 +232,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
         noteController.scrollView = scrollView
         noteController.textView = textView
         noteController.refreshExclusionAndFont = { [weak coord = context.coordinator] in
-            coord?.applyExclusionAndDynamicFont(colorScheme: colorScheme)
+            coord?.applyExclusionAndDynamicFont(colorScheme: coord?.latestColorScheme ?? colorScheme)
         }
 
         NotificationCenter.default.addObserver(
@@ -236,6 +248,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             object: scrollView
         )
 
+        context.coordinator.latestColorScheme = colorScheme
         context.coordinator.applyAppearance(colorScheme: colorScheme)
         context.coordinator.applyExclusionAndDynamicFont(colorScheme: colorScheme)
 
@@ -271,6 +284,12 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
         }
 
         @objc func boundsDidChange(_ notification: Notification) {
+            if let scrollView {
+                let y = max(0, scrollView.contentView.bounds.origin.y)
+                if abs(noteController.scrollOffsetY - y) >= 0.5 {
+                    noteController.scrollOffsetY = y
+                }
+            }
             applyExclusionAndDynamicFont(colorScheme: latestColorScheme)
         }
 
@@ -309,7 +328,10 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             let settings = settingsStore.settings
             let availableHeight = max(120, viewportSize.height - textView.textContainerInset.height * 2.0)
 
-            func applyExclusion(includePagingAccessory: Bool) {
+            func applyAllExclusions(includePagingAccessory: Bool) {
+                var paths: [NSBezierPath] = []
+
+                // 1. Pinned PiP webcam bubble exclusion (locked to viewport while scrolling)
                 if settings.pipEnabled {
                     let norm = NormalizedPiPRect(
                         x: settings.pipNormalizedX,
@@ -317,7 +339,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                         width: settings.pipNormalizedWidth,
                         height: settings.pipNormalizedHeight
                     )
-                    let exclusionRect = PiPExclusionMath.documentExclusionRect(
+                    let pipRect = PiPExclusionMath.documentExclusionRect(
                         pipNormalized: norm,
                         viewportSize: viewportSize,
                         scrollOffsetY: scrollOffsetY,
@@ -325,21 +347,27 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                         padding: 18,
                         leftAccessoryWidth: includePagingAccessory ? 88 : 0
                     )
-                    let path: NSBezierPath
                     switch settings.pipShape {
                     case .circle:
-                        path = NSBezierPath(roundedRect: exclusionRect, xRadius: 16, yRadius: 16)
+                        paths.append(NSBezierPath(roundedRect: pipRect, xRadius: 16, yRadius: 16))
                     case .roundedRectangle:
-                        path = NSBezierPath(rect: exclusionRect)
+                        paths.append(NSBezierPath(rect: pipRect))
                     }
-                    textContainer.exclusionPaths = [path]
-                } else {
-                    textContainer.exclusionPaths = []
                 }
+
+                // 2. All Blogger/Squarespace-style draggable embedded objects (360° text wrap!)
+                for obj in noteController.embeddedObjects {
+                    let objRect = obj.documentExclusionRect(
+                        textContainerInset: textView.textContainerInset,
+                        padding: 16
+                    )
+                    paths.append(NSBezierPath(rect: objRect))
+                }
+
+                textContainer.exclusionPaths = paths
             }
 
-            // First measure without paging buttons to see whether the note fits on Page 1
-            applyExclusion(includePagingAccessory: false)
+            applyAllExclusions(includePagingAccessory: false)
 
             let rawText = textView.string
             let chosenFamily = NoteFontFamily(rawValue: settings.textFontFamily) ?? .systemSans
@@ -383,9 +411,8 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
                 availableHeight: availableHeight
             )
 
-            // If text overflows past 17 pt onto additional pages, expand exclusion for Prev/Next buttons
             if overflows {
-                applyExclusion(includePagingAccessory: true)
+                applyAllExclusions(includePagingAccessory: true)
                 layoutManager.ensureLayout(for: textContainer)
             }
 

@@ -95,10 +95,14 @@ private struct PiPBubbleOverlayView: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
+            ZStack(alignment: .bottomTrailing) {
+                // Nearly-invisible 1% hit surface so Transparent Person-Only mode remains 100% draggable anywhere
+                Color.black.opacity(0.01)
+
                 if let cgImage = pipEngine.previewImage {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
+                        .interpolation(.high)
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                 } else {
