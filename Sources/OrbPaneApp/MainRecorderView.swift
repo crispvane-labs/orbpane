@@ -508,22 +508,10 @@ public struct MainRecorderView: View {
         sectionBox(title: "Studio Canvas Mode Behind PiP Bubble", palette: palette) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    ForEach(CanvasMode.allCases) { mode in
-                        MonochromeButton(
-                            mode.displayTitle,
-                            isActive: settingsStore.settings.canvasMode == mode
-                        ) {
-                            settingsStore.settings.canvasMode = mode
-                            if mode == .textMode || mode == .mediaBackdrop {
-                                onOpenStudioCanvas()
-                            }
-                        }
-                    }
-
                     MonochromeButton("Open Studio Canvas", isActive: false, action: onOpenStudioCanvas)
                 }
 
-                Text("Click Text Mode to turn the canvas behind the pinned PiP webcam bubble into a scrollable rich note with auto-scaling font size, embedded images/videos, and live PiP wrapping.")
+                Text("Open Studio Canvas to switch between Text Mode (scrollable auto-scaling rich note behind the pinned PiP bubble) and Media Backdrop (insert images or playable videos behind the PiP bubble).")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.secondaryText)
             }

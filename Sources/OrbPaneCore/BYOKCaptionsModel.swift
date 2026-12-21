@@ -19,7 +19,7 @@ public enum CaptionProviderKind: String, Codable, CaseIterable, Sendable, Identi
 
     public var defaultModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        case .gemini: return "gemini-3.5-flash-lite"
         case .groqWhisper: return "whisper-large-v3-turbo"
         case .openAI: return "whisper-1"
         case .customOpenAICompatible: return "whisper-1"
@@ -71,7 +71,17 @@ public struct CaptionAPIKeySlot: Codable, Equatable, Identifiable, Sendable {
 
     public var resolvedModel: String {
         let trimmed = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? provider.defaultModel : trimmed
+        if trimmed.isEmpty {
+            return provider.defaultModel
+        }
+        // Automatically migrate retired Gemini model IDs stored in earlier settings
+        if provider == .gemini {
+            let lower = trimmed.lowercased()
+            if lower == "gemini-2.5-flash" || lower.hasPrefix("gemini-1.5") || lower.hasPrefix("gemini-2.0") {
+                return provider.defaultModel
+            }
+        }
+        return trimmed
     }
 
     /// Validates that custom endpoints use HTTPS (or loopback 127.0.0.1 / localhost for local runtimes).

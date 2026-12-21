@@ -8,6 +8,8 @@
     <string>OrbPane</string>
     <key>CFBundleExecutable</key>
     <string>OrbPane</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.crispvanelabs.orbpane</string>
     <key>CFBundleInfoDictionaryVersion</key>

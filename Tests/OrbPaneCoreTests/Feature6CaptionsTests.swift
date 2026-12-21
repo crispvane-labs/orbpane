@@ -117,6 +117,16 @@ final class Feature6CaptionsTests: XCTestCase {
         XCTAssertFalse(CaptionAPIKeySlot.isAllowedEndpointURL("ftp://example.com/file"))
     }
 
+    func testGeminiDefaultModelAndLegacyMigration() {
+        XCTAssertEqual(CaptionProviderKind.gemini.defaultModel, "gemini-3.5-flash-lite")
+
+        let legacySlot = CaptionAPIKeySlot(provider: .gemini, modelName: "gemini-2.5-flash")
+        XCTAssertEqual(legacySlot.resolvedModel, "gemini-3.5-flash-lite")
+
+        let customGemini = CaptionAPIKeySlot(provider: .gemini, modelName: "gemini-3.5-flash")
+        XCTAssertEqual(customGemini.resolvedModel, "gemini-3.5-flash")
+    }
+
     func testAppSettingsNeverSerializesSecretKeys() throws {
         let settings = AppSettings(
             captionsEnabled: true,

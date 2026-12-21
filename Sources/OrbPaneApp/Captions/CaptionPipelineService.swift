@@ -124,6 +124,38 @@ public final class URLSessionCaptionClient: CaptionTranscriptionClient, @uncheck
         model: String,
         apiKey: String
     ) async throws -> [CaptionSegment] {
+        let candidateModels: [String]
+        if model == "gemini-3.5-flash-lite" {
+            candidateModels = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        } else {
+            candidateModels = [model, "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        }
+
+        var lastError: Error = CaptionHTTPSClientError.emptyResponse
+        for candidate in candidateModels {
+            do {
+                return try await sendGeminiRequest(
+                    audioFileURL: audioFileURL,
+                    durationSeconds: durationSeconds,
+                    model: candidate,
+                    apiKey: apiKey
+                )
+            } catch CaptionHTTPSClientError.httpError(let code, let detail) where code == 404 {
+                lastError = CaptionHTTPSClientError.httpError(code, detail)
+                continue
+            } catch {
+                throw error
+            }
+        }
+        throw lastError
+    }
+
+    private func sendGeminiRequest(
+        audioFileURL: URL,
+        durationSeconds: Double,
+        model: String,
+        apiKey: String
+    ) async throws -> [CaptionSegment] {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw CaptionHTTPSClientError.invalidEndpoint
         }
