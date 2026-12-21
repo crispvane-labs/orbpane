@@ -126,12 +126,31 @@ public struct MainRecorderView: View {
                         MonochromeButton("Save As…", isActive: false) {
                             captureEngine.saveLastRecordingAs()
                         }
+                        if settingsStore.settings.captionsEnabled {
+                            MonochromeButton(
+                                captureEngine.isGeneratingCaptions ? "Generating Captions…" : "Generate Captions",
+                                isActive: captureEngine.isGeneratingCaptions
+                            ) {
+                                Task { await captureEngine.generateCaptionsForLastRecording(settings: settingsStore.settings) }
+                            }
+                        }
+                        if captureEngine.lastCaptionsSRTURL != nil {
+                            MonochromeButton("Reveal Captions (.srt)", isActive: true) {
+                                captureEngine.revealLastCaptionsInFinder()
+                            }
+                        }
                         Text(lastURL.lastPathComponent)
                             .font(.system(size: 12))
                             .foregroundStyle(palette.secondaryText)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                }
+
+                if let capMsg = captureEngine.captionStatusMessage {
+                    Text(capMsg)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
                 }
             }
         }
@@ -472,10 +491,10 @@ public struct MainRecorderView: View {
                         captureEngine.syncPiPConfig(from: settingsStore.settings)
                     }
                     MonochromeButton(
-                        "AI Captions (BYOK)",
+                        "AI Captions (Configure in Settings)",
                         isActive: settingsStore.settings.captionsEnabled
                     ) {
-                        settingsStore.settings.captionsEnabled.toggle()
+                        onOpenSettings()
                     }
                 }
             }

@@ -150,6 +150,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public var captionsEnabled: Bool
     public var captionsConsentGranted: Bool
+    public var captionKeySlots: [CaptionAPIKeySlot]
 
     public init(
         appearanceMode: AppearanceMode = .auto,
@@ -177,7 +178,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         textFontFamily: String = "System Sans",
         textFontColorHex: String = "#000000",
         captionsEnabled: Bool = false,
-        captionsConsentGranted: Bool = false
+        captionsConsentGranted: Bool = false,
+        captionKeySlots: [CaptionAPIKeySlot] = [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)]
     ) {
         self.appearanceMode = appearanceMode
         self.captureMode = captureMode
@@ -205,5 +207,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.textFontColorHex = textFontColorHex
         self.captionsEnabled = captionsEnabled
         self.captionsConsentGranted = captionsConsentGranted
+        self.captionKeySlots = captionKeySlots.isEmpty
+            ? [CaptionAPIKeySlot(id: CaptionAPIKeySlot.defaultPrimaryID, provider: .groqWhisper)]
+            : captionKeySlots
     }
 }

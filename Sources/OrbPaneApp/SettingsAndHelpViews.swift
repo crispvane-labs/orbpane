@@ -5,6 +5,8 @@ public struct SettingsWindowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var settingsStore: AppSettingsStore
     public let onAppearanceChanged: (AppearanceMode) -> Void
+    @State private var pendingConsentPrompt: Bool = false
+    @State private var draftKeys: [UUID: String] = [:]
 
     public init(
         settingsStore: AppSettingsStore,
@@ -40,19 +42,140 @@ public struct SettingsWindowView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("AI Captions (BYOK — Off by Default)")
-                        .font(.system(size: 14, weight: .semibold))
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("AI Captions (BYOK — Top-to-Bottom Fallback Priority)")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(palette.primaryText)
-                    MonochromeButton(
-                        settingsStore.settings.captionsEnabled ? "Captions Enabled" : "Captions Disabled",
-                        isActive: settingsStore.settings.captionsEnabled
-                    ) {
-                        settingsStore.settings.captionsEnabled.toggle()
+
+                    HStack(spacing: 10) {
+                        MonochromeButton(
+                            settingsStore.settings.captionsEnabled ? "Captions On" : "Captions Off",
+                            isActive: settingsStore.settings.captionsEnabled
+                        ) {
+                            if settingsStore.settings.captionsEnabled {
+                                settingsStore.settings.captionsEnabled = false
+                                pendingConsentPrompt = false
+                            } else if settingsStore.settings.captionsConsentGranted {
+                                settingsStore.settings.captionsEnabled = true
+                            } else {
+                                pendingConsentPrompt = true
+                            }
+                        }
+
+                        if settingsStore.settings.captionsConsentGranted {
+                            MonochromeButton("Revoke AI Data Consent", isActive: false) {
+                                settingsStore.settings.captionsConsentGranted = false
+                                settingsStore.settings.captionsEnabled = false
+                            }
+                        }
                     }
-                    Text("BYOK API key fallback list (+ button) and Apple 5.1.2(i) opt-in consent will be wired in Feature 6.")
+
+                    if pendingConsentPrompt && !settingsStore.settings.captionsConsentGranted {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Explicit Opt-In Consent Required (Apple Guideline 5.1.2(i))")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(palette.primaryText)
+                            Text("When AI Captions are enabled, OrbPane extracts the audio track after recording stops and sends it over HTTPS strictly to the third-party AI API provider(s) you configure below. Your API keys are stored only in macOS Keychain.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.primaryText)
+                            HStack(spacing: 10) {
+                                MonochromeButton("I Consent — Enable AI Captions", isActive: true) {
+                                    settingsStore.settings.captionsConsentGranted = true
+                                    settingsStore.settings.captionsEnabled = true
+                                    pendingConsentPrompt = false
+                                }
+                                MonochromeButton("Cancel", isActive: false) {
+                                    pendingConsentPrompt = false
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.borderColor, lineWidth: 1.5)
+                        )
+                    }
+
+                    Text("Priority order is top to bottom: if Key #1 hits a rate limit, quota, or network error, OrbPane automatically falls back to Key #2, then Key #3, and so on.")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
+
+                    ForEach(Array(settingsStore.settings.captionKeySlots.enumerated()), id: \.element.id) { idx, slot in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(idx == 0 ? "Priority #1 (Primary)" : "Priority #\(idx + 1) (Fallback \(idx))")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(palette.primaryText)
+                                Spacer()
+                                if idx > 0 {
+                                    MonochromeButton("↑", isActive: false) {
+                                        settingsStore.settings.captionKeySlots.swapAt(idx, idx - 1)
+                                    }
+                                }
+                                if idx < settingsStore.settings.captionKeySlots.count - 1 {
+                                    MonochromeButton("↓", isActive: false) {
+                                        settingsStore.settings.captionKeySlots.swapAt(idx, idx + 1)
+                                    }
+                                }
+                                if settingsStore.settings.captionKeySlots.count > 1 {
+                                    MonochromeButton("−", isActive: false) {
+                                        KeychainKeyStore.shared.deleteKey(for: slot.id)
+                                        draftKeys.removeValue(forKey: slot.id)
+                                        settingsStore.settings.captionKeySlots.remove(at: idx)
+                                    }
+                                }
+                            }
+
+                            Picker("Provider:", selection: Binding(
+                                get: { settingsStore.settings.captionKeySlots[idx].provider },
+                                set: { newProvider in
+                                    settingsStore.settings.captionKeySlots[idx].provider = newProvider
+                                    settingsStore.settings.captionKeySlots[idx].modelName = newProvider.defaultModel
+                                }
+                            )) {
+                                ForEach(CaptionProviderKind.allCases) { kind in
+                                    Text(kind.displayTitle).tag(kind)
+                                }
+                            }
+                            .pickerStyle(.menu)
+
+                            if slot.provider == .customOpenAICompatible {
+                                TextField("HTTPS Endpoint URL (e.g. https://.../v1/audio/transcriptions)", text: Binding(
+                                    get: { settingsStore.settings.captionKeySlots[idx].customEndpointURL },
+                                    set: { settingsStore.settings.captionKeySlots[idx].customEndpointURL = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                            }
+
+                            HStack(spacing: 8) {
+                                SecureField("Paste API key (stored in macOS Keychain)", text: Binding(
+                                    get: { draftKeys[slot.id] ?? KeychainKeyStore.shared.readKey(for: slot.id) ?? "" },
+                                    set: { newVal in
+                                        draftKeys[slot.id] = newVal
+                                        KeychainKeyStore.shared.saveKey(newVal, for: slot.id)
+                                    }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+
+                                let preview = KeychainKeyStore.shared.maskedPreview(for: slot.id)
+                                if !preview.isEmpty {
+                                    Text("Saved: \(preview)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(palette.secondaryText)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.borderColor, lineWidth: 1)
+                        )
+                    }
+
+                    MonochromeButton("+ Add Fallback API Key", isActive: false) {
+                        let nextProvider: CaptionProviderKind = settingsStore.settings.captionKeySlots.count == 1 ? .gemini : .openAI
+                        settingsStore.settings.captionKeySlots.append(CaptionAPIKeySlot(provider: nextProvider))
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -86,7 +209,7 @@ public struct SettingsWindowView: View {
         }
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
-        .frame(minWidth: 520, minHeight: 380)
+        .frame(minWidth: 620, minHeight: 540)
     }
 }
 

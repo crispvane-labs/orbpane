@@ -164,6 +164,9 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var statusMessage: String = "Ready to record"
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var lastRecordedURL: URL?
+    @Published public private(set) var lastCaptionsSRTURL: URL?
+    @Published public private(set) var isGeneratingCaptions: Bool = false
+    @Published public private(set) var captionStatusMessage: String?
     @Published public private(set) var outputFolderURL: URL?
     @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
     @Published public private(set) var isPiPBubbleVisible: Bool = false
@@ -185,6 +188,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeBridge: StreamOutputBridge?
     private var activeWriter: MP4RecordingWriter?
     private var activeStateBox: LiveCompositorStateBox?
+    private var activeRecordingSettings: AppSettings?
     private var activeScopedFolderURL: URL?
     private var elapsedTimer: Timer?
     private var pointerPollTimer: Timer?
@@ -509,6 +513,7 @@ public final class ScreenCaptureEngine: ObservableObject {
 
             self.activeWriter = writer
             self.activeStateBox = stateBox
+            self.activeRecordingSettings = settings
             self.activeBridge = bridge
             self.activeStream = stream
             self.keystrokeHUDEnabled = settings.keystrokeHUDEnabled
@@ -543,19 +548,73 @@ public final class ScreenCaptureEngine: ObservableObject {
         activeBridge = nil
         activeStateBox = nil
 
+        let capturedSettings = activeRecordingSettings
+        activeRecordingSettings = nil
+
         if let writer = activeWriter {
             activeWriter = nil
             do {
                 let savedURL = try await writer.finish()
                 self.lastRecordedURL = savedURL
+                self.lastCaptionsSRTURL = nil
                 self.statusMessage = "Saved: \(savedURL.lastPathComponent)"
                 self.errorMessage = nil
+                if let cfg = capturedSettings, cfg.captionsEnabled {
+                    await generateCaptions(for: savedURL, settings: cfg)
+                }
             } catch {
                 self.errorMessage = error.localizedDescription
                 self.statusMessage = "Recording did not save"
             }
         }
         releaseScopedFolder()
+    }
+
+    public func generateCaptionsForLastRecording(settings: AppSettings) async {
+        guard let url = lastRecordedURL else { return }
+        let folder = outputFolderURL ?? bookmarkStore.resolveFolderURL()
+        let didStart = folder?.startAccessingSecurityScopedResource() ?? false
+        defer {
+            if didStart { folder?.stopAccessingSecurityScopedResource() }
+        }
+        await generateCaptions(for: url, settings: settings)
+    }
+
+    public func revealLastCaptionsInFinder() {
+        guard let url = lastCaptionsSRTURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func generateCaptions(for videoURL: URL, settings: AppSettings) async {
+        guard !isGeneratingCaptions else { return }
+        isGeneratingCaptions = true
+        captionStatusMessage = "Extracting audio & running top-to-bottom BYOK AI captions…"
+        defer { isGeneratingCaptions = false }
+
+        do {
+            let extracted = try await CaptionAudioExtractor.extractM4A(from: videoURL)
+            defer { try? FileManager.default.removeItem(at: extracted.audioURL) }
+
+            let result = try await CaptionFailoverExecutor.runTopToBottom(
+                audioFileURL: extracted.audioURL,
+                durationSeconds: extracted.durationSeconds,
+                slots: settings.captionKeySlots,
+                consentGranted: settings.captionsConsentGranted,
+                keyLookup: { KeychainKeyStore.shared.readKey(for: $0) },
+                client: URLSessionCaptionClient()
+            )
+
+            let baseURL = videoURL.deletingPathExtension()
+            let srtURL = baseURL.appendingPathExtension("srt")
+            let vttURL = baseURL.appendingPathExtension("vtt")
+            try SRTFormatter.formatSRT(result.segments).write(to: srtURL, atomically: true, encoding: .utf8)
+            try SRTFormatter.formatVTT(result.segments).write(to: vttURL, atomically: true, encoding: .utf8)
+
+            self.lastCaptionsSRTURL = srtURL
+            self.captionStatusMessage = "Captions saved (\(srtURL.lastPathComponent)) via Priority #\(result.usedPriorityIndex + 1) (\(result.usedProvider.displayTitle))"
+        } catch {
+            self.captionStatusMessage = "Captions error: \(error.localizedDescription)"
+        }
     }
 
     public func revealLastRecordingInFinder() {
