@@ -16,7 +16,7 @@ public enum OrbPaneShortcutAction: String, Codable, CaseIterable, Identifiable, 
         switch self {
         case .startStopRecording: return "Start / Stop Recording"
         case .selectCustomRegion: return "Select Custom Region"
-        case .togglePiPBubble: return "Toggle PiP Webcam Bubble"
+        case .togglePiPBubble: return "Hide / Unhide PiP Webcam Bubble"
         case .toggleVirtualPointer: return "Toggle Virtual Mouse Pointer"
         case .toggleKeystrokeHUD: return "Toggle 2s Keystroke HUD"
         case .openStudioCanvas: return "Open Studio Canvas"

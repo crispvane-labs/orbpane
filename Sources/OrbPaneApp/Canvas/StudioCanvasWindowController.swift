@@ -126,8 +126,6 @@ private struct StudioCanvasRootView: View {
                     }
                 }
 
-                MonochromeButton("Settings", isActive: false, action: onOpenSettings)
-
                 Spacer()
 
                 if settingsStore.settings.canvasMode == .textMode {
@@ -264,6 +262,7 @@ private struct StudioCanvasRootView: View {
                     if settingsStore.settings.pipEnabled {
                         LiveDraggablePiPBubbleView(
                             canvasSize: geo.size,
+                            isRecording: captureEngine.isRecording,
                             settingsStore: settingsStore,
                             pipEngine: pipEngine,
                             noteController: noteController,
@@ -402,6 +401,7 @@ private struct StudioCanvasRootView: View {
 /// free repositioning anywhere on the canvas, and corner resizing work smoothly in real time.
 private struct LiveDraggablePiPBubbleView: View {
     let canvasSize: CGSize
+    let isRecording: Bool
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var noteController: NoteCanvasController
@@ -497,33 +497,54 @@ private struct LiveDraggablePiPBubbleView: View {
                         }
                 )
 
-                // Explicit high-priority bottom-right resize handle
-                Circle()
-                    .fill(palette.buttonBackground)
-                    .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
-                    .frame(width: 26, height: 26)
-                    .overlay(
-                        Text("⤢")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(palette.buttonForeground)
-                    )
-                    .contentShape(Circle())
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
-                            .onChanged { value in
-                                if resizeStartSide == nil {
-                                    resizeStartSide = side
+                // Bottom-right resize handle & top-right red close button (hidden during live recording!)
+                if !isRecording {
+                    Circle()
+                        .fill(palette.buttonBackground)
+                        .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                        .frame(width: 26, height: 26)
+                        .overlay(
+                            Text("⤢")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(palette.buttonForeground)
+                        )
+                        .contentShape(Circle())
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+                                .onChanged { value in
+                                    if resizeStartSide == nil {
+                                        resizeStartSide = side
+                                    }
+                                    let delta = max(value.translation.width, value.translation.height)
+                                    let newSide = min(520, max(110, (resizeStartSide ?? side) + delta))
+                                    settingsStore.settings.pipNormalizedWidth = Double(newSide / max(canvasSize.width, 1))
+                                    settingsStore.settings.pipNormalizedHeight = Double(newSide / max(canvasSize.height, 1))
+                                    noteController.refreshExclusionAndFont?()
                                 }
-                                let delta = max(value.translation.width, value.translation.height)
-                                let newSide = min(520, max(110, (resizeStartSide ?? side) + delta))
-                                settingsStore.settings.pipNormalizedWidth = Double(newSide / max(canvasSize.width, 1))
-                                settingsStore.settings.pipNormalizedHeight = Double(newSide / max(canvasSize.height, 1))
-                                noteController.refreshExclusionAndFont?()
-                            }
-                            .onEnded { _ in
-                                resizeStartSide = nil
-                            }
-                    )
+                                .onEnded { _ in
+                                    resizeStartSide = nil
+                                }
+                        )
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if !isRecording {
+                    Button {
+                        settingsStore.settings.pipEnabled = false
+                        noteController.refreshExclusionAndFont?()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                                .frame(width: 26, height: 26)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color.white)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide PiP Webcam Bubble (never captured in recording)")
+                }
             }
             .frame(width: side, height: side)
         }
@@ -662,8 +683,8 @@ private struct DraggableEmbeddedObjectView: View {
             if let player = noteController.videoPlayers[object.id] {
                 CanvasAVPlayerRepresentable(player: player)
             }
-        case .youtube(_, let embedURL, _):
-            YouTubeEmbedWebView(url: embedURL)
+        case .youtube(let videoID, _, _):
+            YouTubeEmbedWebView(videoID: videoID)
         }
     }
 
@@ -694,19 +715,59 @@ private struct DraggableEmbeddedObjectView: View {
 }
 
 private struct YouTubeEmbedWebView: NSViewRepresentable {
-    let url: URL
+    let videoID: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.allowsAirPlayForMediaPlayback = false
+        config.allowsAirPlayForMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.load(URLRequest(url: url))
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        loadEmbed(in: webView, coordinator: context.coordinator)
         return webView
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
-        if nsView.url != url {
-            nsView.load(URLRequest(url: url))
+        if context.coordinator.loadedVideoID != videoID {
+            loadEmbed(in: nsView, coordinator: context.coordinator)
         }
+    }
+
+    private func loadEmbed(in webView: WKWebView, coordinator: Coordinator) {
+        coordinator.loadedVideoID = videoID
+        let origin = "https://crispvanelabs.com"
+        let embedSrc = "https://www.youtube.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&enablejsapi=1&origin=\(origin)"
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <style>
+          html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+          iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+        </style>
+        </head>
+        <body>
+          <iframe
+            src="\(embedSrc)"
+            title="YouTube video player"
+            frameborder="0"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen>
+          </iframe>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: origin))
+    }
+
+    final class Coordinator {
+        var loadedVideoID: String = ""
     }
 }

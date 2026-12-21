@@ -33,11 +33,11 @@ public struct MainRecorderView: View {
                 headerSection(palette: palette)
                 captureModeSection(palette: palette)
                 pipBubbleSection(palette: palette)
+                audioAndOverlaySection(palette: palette)
+                canvasModeSection(palette: palette)
                 resolutionSection(palette: palette)
                 virtualPointerSection(palette: palette)
                 keystrokeHUDSection(palette: palette)
-                audioAndOverlaySection(palette: palette)
-                canvasModeSection(palette: palette)
                 recordingControlsSection(palette: palette)
             }
             .padding(24)
@@ -381,9 +381,6 @@ public struct MainRecorderView: View {
                         MonochromeButton("Enable Global Input Monitoring", isActive: false) {
                             captureEngine.requestGlobalKeystrokeAccess()
                             captureEngine.openInputMonitoringSettings()
-                        }
-                        MonochromeButton("Quit & Reopen OrbPane", isActive: false) {
-                            AppRelauncher.relaunchCurrentApp()
                         }
                     }
                 }

@@ -251,6 +251,22 @@ private struct RegionFrameOverlayView: View {
                                     }
                             )
                     }
+                    .overlay(alignment: .topTrailing) {
+                        Button {
+                            settingsStore.settings.pipEnabled = false
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                                    .frame(width: 24, height: 24)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help("Hide PiP Webcam Bubble")
+                    }
                     .frame(width: pipRect.width, height: pipRect.height)
                     .position(x: pipRect.midX, y: pipRect.midY)
                 }

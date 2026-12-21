@@ -82,11 +82,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .togglePiPBubble:
             settingsStore.settings.pipEnabled.toggle()
             captureEngine.syncPiPConfig(from: settingsStore.settings)
-            if settingsStore.settings.pipEnabled {
-                Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
-            } else {
-                captureEngine.hidePiPBubble()
+            if settingsStore.settings.pipEnabled && !captureEngine.pipEngine.isRunning {
+                Task { await captureEngine.pipEngine.start() }
             }
+            studioCanvasController.noteController.refreshExclusionAndFont?()
         case .toggleVirtualPointer:
             settingsStore.settings.virtualPointerEnabled.toggle()
             captureEngine.syncVirtualPointerStyle(from: settingsStore.settings)
