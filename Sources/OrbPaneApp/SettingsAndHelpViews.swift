@@ -111,20 +111,18 @@ public struct SettingsWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Start Screen Recording Timer")
+                    Text("Start Screen Recording Countdown")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(palette.primaryText)
                     HStack(spacing: 10) {
-                        ForEach(RecordingStartTimer.allCases) { timer in
-                            MonochromeButton(
-                                timer.displayTitle,
-                                isActive: settingsStore.settings.recordingStartTimer == timer
-                            ) {
-                                settingsStore.settings.recordingStartTimer = timer
-                            }
+                        MonochromeButton(
+                            "10 Seconds",
+                            isActive: settingsStore.settings.useTenSecondTimer
+                        ) {
+                            settingsStore.settings.useTenSecondTimer.toggle()
                         }
                     }
-                    Text("Countdown delay before recording begins when clicking Start Recording.")
+                    Text("Default countdown is fixed at 3 seconds to prevent audio/hardware startup delay. Enable 10 Seconds for a longer countdown.")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
                 }

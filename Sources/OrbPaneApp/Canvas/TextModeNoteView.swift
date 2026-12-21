@@ -35,6 +35,18 @@ public final class NoteCanvasController: ObservableObject {
         embeddedObjects.filter { if case .textbox = $0.kind { return true }; return false }.count
     }
 
+    public var embeddedLineCount: Int {
+        embeddedObjects.filter { if case .line = $0.kind { return true }; return false }.count
+    }
+
+    public var embeddedArrowCount: Int {
+        embeddedObjects.filter { if case .arrow = $0.kind { return true }; return false }.count
+    }
+
+    public var embeddedShapeCount: Int {
+        embeddedObjects.filter { if case .shape = $0.kind { return true }; return false }.count
+    }
+
     /// High-resolution Lanczos-upscaled NSImages cached by object ID
     public var highResImages: [UUID: NSImage] = [:]
     /// Live AVPlayers for embedded local videos cached by object ID
@@ -175,6 +187,57 @@ public final class NoteCanvasController: ObservableObject {
         if case .textbox = embeddedObjects[idx].kind {
             embeddedObjects[idx].kind = .textbox(text: text)
         }
+    }
+
+    public func insertLine() {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedLineCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded lines allowed."
+            return
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .line,
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 320,
+            height: 100
+        )
+        embeddedObjects.append(obj)
+        limitNotice = nil
+        refreshExclusionAndFont?()
+    }
+
+    public func insertArrow(style: CanvasArrowStyle) {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedArrowCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded arrows allowed."
+            return
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .arrow(style: style),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 320,
+            height: 100
+        )
+        embeddedObjects.append(obj)
+        limitNotice = nil
+        refreshExclusionAndFont?()
+    }
+
+    public func insertShape(kind: CanvasShapeKind) {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedShapeCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded shapes allowed."
+            return
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .shape(kind: kind),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 240,
+            height: 200
+        )
+        embeddedObjects.append(obj)
+        limitNotice = nil
+        refreshExclusionAndFont?()
     }
 
     public func updateObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {
@@ -857,6 +920,201 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
         }
 
         private func resolvedTextColor(hex: String, colorScheme: ColorScheme) -> NSColor {
+            if hex.uppercased() == NoteFontColorPresets.autoContrastToken {
+                return colorScheme == .dark ? .white : .black
+            }
+            if let rgba = RGBAColor(hex: hex) {
+                return NSColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1.0)
+            }
+            return colorScheme == .dark ? .white : .black
+        }
+    }
+}
+
+/// Auto-sizing embedded Textbox editor (NSTextView + DynamicFontSizer):
+/// Text defaults to the largest font size that fits the textbox window and dynamically resizes
+/// as text is typed or as the textbox window is resized, with a strict minimum of 17 pt.
+public struct AutoSizingTextboxEditor: NSViewRepresentable {
+    public let text: String
+    public let boxSize: CGSize
+    public let fontFamilyRaw: String
+    public let fontColorHex: String
+    public let colorScheme: ColorScheme
+    public let onTextChanged: (String) -> Void
+
+    public init(
+        text: String,
+        boxSize: CGSize,
+        fontFamilyRaw: String,
+        fontColorHex: String,
+        colorScheme: ColorScheme,
+        onTextChanged: @escaping (String) -> Void
+    ) {
+        self.text = text
+        self.boxSize = boxSize
+        self.fontFamilyRaw = fontFamilyRaw
+        self.fontColorHex = fontColorHex
+        self.colorScheme = colorScheme
+        self.onTextChanged = onTextChanged
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(onTextChanged: onTextChanged)
+    }
+
+    public func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
+        scrollView.drawsBackground = true
+        scrollView.borderType = .noBorder
+
+        let textView = NSTextView()
+        textView.isRichText = true
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainerInset = NSSize(width: 10, height: 10)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.heightTracksTextView = false
+        textView.delegate = context.coordinator
+        textView.string = text
+
+        scrollView.documentView = textView
+        context.coordinator.scrollView = scrollView
+        context.coordinator.textView = textView
+        context.coordinator.update(
+            text: text,
+            boxSize: boxSize,
+            fontFamilyRaw: fontFamilyRaw,
+            fontColorHex: fontColorHex,
+            colorScheme: colorScheme
+        )
+        return scrollView
+    }
+
+    public func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.onTextChanged = onTextChanged
+        context.coordinator.update(
+            text: text,
+            boxSize: boxSize,
+            fontFamilyRaw: fontFamilyRaw,
+            fontColorHex: fontColorHex,
+            colorScheme: colorScheme
+        )
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, NSTextViewDelegate {
+        var onTextChanged: (String) -> Void
+        weak var scrollView: NSScrollView?
+        weak var textView: NSTextView?
+        private var latestBoxSize: CGSize = .zero
+        private var latestFontFamilyRaw: String = "System Sans"
+        private var latestFontColorHex: String = NoteFontColorPresets.autoContrastToken
+        private var latestColorScheme: ColorScheme = .dark
+        private var isUpdating = false
+
+        init(onTextChanged: @escaping (String) -> Void) {
+            self.onTextChanged = onTextChanged
+        }
+
+        func update(
+            text: String,
+            boxSize: CGSize,
+            fontFamilyRaw: String,
+            fontColorHex: String,
+            colorScheme: ColorScheme
+        ) {
+            latestBoxSize = boxSize
+            latestFontFamilyRaw = fontFamilyRaw
+            latestFontColorHex = fontColorHex
+            latestColorScheme = colorScheme
+
+            guard let scrollView, let textView else { return }
+            let bg: NSColor = (colorScheme == .dark) ? .black : .white
+            scrollView.backgroundColor = bg
+            textView.backgroundColor = bg
+            textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
+
+            if textView.string != text {
+                textView.string = text
+            }
+            applyDynamicFont()
+        }
+
+        public func textDidChange(_ notification: Notification) {
+            guard let textView else { return }
+            onTextChanged(textView.string)
+            applyDynamicFont()
+        }
+
+        private func applyDynamicFont() {
+            guard !isUpdating,
+                  let textView,
+                  let textContainer = textView.textContainer,
+                  let layoutManager = textView.layoutManager else {
+                return
+            }
+            guard latestBoxSize.width > 40, latestBoxSize.height > 30 else { return }
+            isUpdating = true
+            defer { isUpdating = false }
+
+            let availableW = max(40, latestBoxSize.width - textView.textContainerInset.width * 2.0)
+            let availableH = max(24, latestBoxSize.height - textView.textContainerInset.height * 2.0)
+            textContainer.containerSize = NSSize(width: availableW, height: CGFloat.greatestFiniteMagnitude)
+
+            let family = NoteFontFamily(rawValue: latestFontFamilyRaw) ?? .systemSans
+            let color = resolvedColor(hex: latestFontColorHex, colorScheme: latestColorScheme)
+            let rawText = textView.string
+            let maxAllowedFont = max(DynamicFontSizer.defaultMinFontSize, min(DynamicFontSizer.defaultMaxFontSize, availableH * 0.78))
+
+            let optimalSize = DynamicFontSizer.computeOptimalFontSize(
+                textIsEmpty: rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                availableHeight: availableH,
+                minFontSize: DynamicFontSizer.defaultMinFontSize,
+                maxFontSize: maxAllowedFont
+            ) { candidateSize in
+                guard let storage = textView.textStorage else { return 0 }
+                let testFont = self.makeNSFont(family: family, size: candidateSize)
+                let fullRange = NSRange(location: 0, length: storage.length)
+                storage.beginEditing()
+                storage.addAttribute(.font, value: testFont, range: fullRange)
+                storage.endEditing()
+                layoutManager.ensureLayout(for: textContainer)
+                return layoutManager.usedRect(for: textContainer).height
+            }
+
+            let finalFont = makeNSFont(family: family, size: max(DynamicFontSizer.defaultMinFontSize, optimalSize))
+            textView.typingAttributes = [.font: finalFont, .foregroundColor: color]
+            if let storage = textView.textStorage, storage.length > 0 {
+                let fullRange = NSRange(location: 0, length: storage.length)
+                storage.beginEditing()
+                storage.addAttribute(.font, value: finalFont, range: fullRange)
+                storage.addAttribute(.foregroundColor, value: color, range: fullRange)
+                storage.endEditing()
+                layoutManager.ensureLayout(for: textContainer)
+            }
+        }
+
+        private func makeNSFont(family: NoteFontFamily, size: CGFloat) -> NSFont {
+            switch family {
+            case .systemSans: return NSFont.systemFont(ofSize: size, weight: .semibold)
+            case .serif: return NSFont(name: "Georgia", size: size) ?? NSFont.systemFont(ofSize: size, weight: .regular)
+            case .monospace: return NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
+            case .rounded:
+                let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+                if let desc = base.fontDescriptor.withDesign(.rounded), let f = NSFont(descriptor: desc, size: size) { return f }
+                return base
+            case .avenirNext: return NSFont(name: "Avenir Next Demi Bold", size: size) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+            }
+        }
+
+        private func resolvedColor(hex: String, colorScheme: ColorScheme) -> NSColor {
             if hex.uppercased() == NoteFontColorPresets.autoContrastToken {
                 return colorScheme == .dark ? .white : .black
             }

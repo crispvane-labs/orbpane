@@ -219,6 +219,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private let bookmarkStore = OutputFolderBookmarkStore()
     private let regionOverlay = RegionSelectionOverlayController()
     private let recordingRegionBorderOverlay = RecordingRegionBorderOverlayController()
+    private let countdownOverlay = CountdownOverlayController()
     private let keystrokeMonitor = DualChannelKeystrokeMonitor()
     private let keystrokeOverlay = KeystrokeHUDOverlayController()
     private var keystrokeHUDState = KeystrokeHUDState()
@@ -397,6 +398,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         countdownTask?.cancel()
         countdownTask = nil
         countdownSecondsRemaining = nil
+        countdownOverlay.hide()
         if !isRecording {
             statusMessage = "Recording timer cancelled"
         }
@@ -480,13 +482,17 @@ public final class ScreenCaptureEngine: ObservableObject {
             initialNormalized: settingsStore.settings.customRegion,
             pipEngine: pipEngine,
             settingsStore: settingsStore,
-            onConfirm: { [weak self] normalized, confirmedDisplayID in
+            onStartRecording: { [weak self] normalized, confirmedDisplayID in
+                guard let self else { return }
                 settingsStore.settings.customRegion = normalized
                 settingsStore.settings.captureMode = .customRegion
                 if let confirmedDisplayID {
-                    self?.selectedDisplayID = confirmedDisplayID
+                    self.selectedDisplayID = confirmedDisplayID
                 }
-                self?.statusMessage = "Custom region updated"
+                self.statusMessage = "Custom region set — starting recording…"
+                Task { @MainActor in
+                    await self.startRecording(settings: settingsStore.settings)
+                }
             },
             onCancel: { [weak self] in
                 self?.statusMessage = "Custom region unchanged"
@@ -510,16 +516,39 @@ public final class ScreenCaptureEngine: ObservableObject {
         suppressCompositorPiP: Bool
     ) async {
         guard !isRecording, countdownSecondsRemaining == nil else { return }
-        let delay = settings.recordingStartTimer.rawValue
+        let delay = settings.effectiveRecordingCountdownSeconds
+        let targetScreen: NSScreen? = {
+            if let dispID = selectedDisplayID {
+                for screen in NSScreen.screens {
+                    if let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                       CGDirectDisplayID(screenID.uint32Value) == dispID {
+                        return screen
+                    }
+                }
+            }
+            return NSScreen.main ?? NSScreen.screens.first
+        }()
+
+        // Pre-warm camera/sources during countdown to eliminate audio/hardware startup latency
+        if settings.pipEnabled && !pipEngine.isRunning {
+            pipEngine.syncConfig(from: settings)
+            Task { await pipEngine.start() }
+        }
+
         if delay > 0 {
             let task = Task { @MainActor [weak self] in
                 guard let self else { return }
                 for remaining in stride(from: delay, through: 1, by: -1) {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled {
+                        self.countdownOverlay.hide()
+                        return
+                    }
                     self.countdownSecondsRemaining = remaining
                     self.statusMessage = "Starting recording in \(remaining)s…"
+                    self.countdownOverlay.show(secondsRemaining: remaining, onScreen: targetScreen)
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                 }
+                self.countdownOverlay.hide()
                 if Task.isCancelled { return }
                 self.countdownSecondsRemaining = nil
                 self.countdownTask = nil

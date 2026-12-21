@@ -104,8 +104,12 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(startRing.opacity, 1.0, accuracy: 0.001)
         XCTAssertEqual(endRing.opacity, 0.0, accuracy: 0.001)
 
-        XCTAssertEqual(RecordingStartTimer.allCases.map(\.rawValue), [0, 5, 10])
-        XCTAssertEqual(AppSettings().recordingStartTimer, .none)
+        XCTAssertEqual(RecordingStartTimer.allCases.map(\.rawValue), [10])
+        XCTAssertEqual(RecordingStartTimer.defaultCountdownSeconds, 3)
+        XCTAssertEqual(AppSettings().effectiveRecordingCountdownSeconds, 3)
+        XCTAssertEqual(AppSettings(useTenSecondTimer: true).effectiveRecordingCountdownSeconds, 10)
+        XCTAssertEqual(CanvasArrowStyle.allCases, [.singleHead, .doubleHead])
+        XCTAssertEqual(CanvasShapeKind.allCases, [.circle, .diamond, .rectangle, .triangle])
     }
 
     func testWindowListFormatterSortsAlphabeticallyAndDisambiguatesIdenticalLabels() {

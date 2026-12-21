@@ -35,6 +35,9 @@ public final class MP4RecordingWriter: @unchecked Sendable {
     private let micAudioInput: AVAssetWriterInput?
 
     private var sessionStarted = false
+    private var sessionStartPTS: CMTime = .invalid
+    private var micClockOffset: CMTime?
+    private var sysClockOffset: CMTime?
     private var videoFrameCount = 0
     private var isFinished = false
 
@@ -137,6 +140,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
             let pts = CMSampleBufferGetPresentationTimeStamp(box.value)
 
             if !self.sessionStarted {
+                self.sessionStartPTS = pts
                 self.writer.startSession(atSourceTime: pts)
                 self.sessionStarted = true
             }
@@ -168,7 +172,8 @@ public final class MP4RecordingWriter: @unchecked Sendable {
                   self.writer.status == .writing,
                   let input = self.systemAudioInput,
                   input.isReadyForMoreMediaData else { return }
-            input.append(box.value)
+            let aligned = self.alignAudioSampleBuffer(box.value, clockOffset: &self.sysClockOffset)
+            input.append(aligned)
         }
     }
 
@@ -182,8 +187,58 @@ public final class MP4RecordingWriter: @unchecked Sendable {
                   self.writer.status == .writing,
                   let input = self.micAudioInput,
                   input.isReadyForMoreMediaData else { return }
-            input.append(box.value)
+            let aligned = self.alignAudioSampleBuffer(box.value, clockOffset: &self.micClockOffset)
+            input.append(aligned)
         }
+    }
+
+    /// Eliminates long initial microphone/audio silence by aligning the first audio buffer's hardware
+    /// clock cleanly to `sessionStartPTS` when the audio clock diverges from the video clock.
+    private func alignAudioSampleBuffer(_ sample: CMSampleBuffer, clockOffset: inout CMTime?) -> CMSampleBuffer {
+        guard sessionStartPTS.isValid else { return sample }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard pts.isValid else { return sample }
+
+        if clockOffset == nil {
+            let delta = CMTimeSubtract(pts, sessionStartPTS)
+            let deltaSec = CMTimeGetSeconds(delta)
+            // If audio hardware clock is ahead/behind video start by > 0.35s, snap its offset to sessionStartPTS
+            if abs(deltaSec) > 0.35 {
+                clockOffset = delta
+            } else {
+                clockOffset = .zero
+            }
+        }
+
+        guard let offset = clockOffset, CMTimeCompare(offset, .zero) != 0 else {
+            return sample
+        }
+        var count: CMItemCount = 0
+        CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+        guard count > 0 else { return sample }
+        var timing = Array(repeating: CMSampleTimingInfo(), count: count)
+        guard CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count) == noErr else {
+            return sample
+        }
+        for i in 0..<timing.count {
+            if timing[i].presentationTimeStamp.isValid {
+                let shifted = CMTimeSubtract(timing[i].presentationTimeStamp, offset)
+                timing[i].presentationTimeStamp = CMTimeMaximum(shifted, sessionStartPTS)
+            }
+            if timing[i].decodeTimeStamp.isValid {
+                let shifted = CMTimeSubtract(timing[i].decodeTimeStamp, offset)
+                timing[i].decodeTimeStamp = CMTimeMaximum(shifted, sessionStartPTS)
+            }
+        }
+        var adjusted: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopyWithNewTiming(
+            allocator: kCFAllocatorDefault,
+            sampleBuffer: sample,
+            sampleTimingEntryCount: timing.count,
+            sampleTimingArray: &timing,
+            sampleBufferOut: &adjusted
+        )
+        return (status == noErr && adjusted != nil) ? adjusted! : sample
     }
 
     public func finish() async throws -> URL {

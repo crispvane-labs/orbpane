@@ -13,7 +13,7 @@ public final class RegionSelectionOverlayController {
         initialNormalized: NormalizedRegionRect,
         pipEngine: WebcamPiPEngine,
         settingsStore: AppSettingsStore,
-        onConfirm: @escaping (NormalizedRegionRect, CGDirectDisplayID?) -> Void,
+        onStartRecording: @escaping (NormalizedRegionRect, CGDirectDisplayID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
         dismiss()
@@ -62,7 +62,7 @@ public final class RegionSelectionOverlayController {
         let rootView = RegionFrameOverlayView(
             pipEngine: pipEngine,
             settingsStore: settingsStore,
-            onConfirm: { [weak self, weak overlayPanel] in
+            onStartRecording: { [weak self, weak overlayPanel] in
                 guard let overlayPanel else { return }
                 // Use the actual display where the user placed the custom region box (supports external monitors!)
                 let targetScreen = overlayPanel.screen ?? screen
@@ -72,7 +72,7 @@ public final class RegionSelectionOverlayController {
                 let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: targetDisplayFrame)
                 let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
                 self?.dismissAndRestoreWindows()
-                onConfirm(normalized, targetDisplayID)
+                onStartRecording(normalized, targetDisplayID)
             },
             onCancel: { [weak self] in
                 self?.dismissAndRestoreWindows()
@@ -154,11 +154,91 @@ private struct RecordingRegionBorderView: View {
     }
 }
 
+/// Large centered visual countdown overlay (3, 2, 1...) displayed on screen before recording begins,
+/// disappearing automatically as soon as the countdown completes.
+@MainActor
+public final class CountdownOverlayController {
+    private var panel: NSPanel?
+
+    public init() {}
+
+    public var windowID: CGWindowID? {
+        guard let num = panel?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
+
+    public func show(secondsRemaining: Int, onScreen: NSScreen? = nil) {
+        let screen = onScreen ?? NSScreen.main ?? NSScreen.screens.first
+        let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: 220, height: 220)
+        let frame = NSRect(
+            x: screenFrame.midX - size.width / 2.0,
+            y: screenFrame.midY - size.height / 2.0,
+            width: size.width,
+            height: size.height
+        )
+
+        let view = CountdownOverlayView(secondsRemaining: secondsRemaining)
+        if let existing = panel {
+            existing.setFrame(frame, display: true)
+            existing.contentView = NSHostingView(rootView: view)
+            existing.orderFrontRegardless()
+            return
+        }
+
+        let newPanel = NSPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        newPanel.level = .screenSaver
+        newPanel.isOpaque = false
+        newPanel.backgroundColor = .clear
+        newPanel.hasShadow = true
+        newPanel.ignoresMouseEvents = true
+        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        newPanel.contentView = NSHostingView(rootView: view)
+        newPanel.orderFrontRegardless()
+        self.panel = newPanel
+    }
+
+    public func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
+private struct CountdownOverlayView: View {
+    let secondsRemaining: Int
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(Color.black.opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 32, style: .continuous)
+                        .stroke(Color.white, lineWidth: 4)
+                )
+            VStack(spacing: 4) {
+                Text("\(secondsRemaining)")
+                    .font(.system(size: 112, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.white)
+                    .monospacedDigit()
+                Text("Recording starts…")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.white)
+            }
+        }
+        .frame(width: 220, height: 220)
+    }
+}
+
 private struct RegionFrameOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var settingsStore: AppSettingsStore
-    let onConfirm: () -> Void
+    let onStartRecording: () -> Void
     let onCancel: () -> Void
 
     @State private var dragStartX: CGFloat?
@@ -197,7 +277,7 @@ private struct RegionFrameOverlayView: View {
                         )
 
                     HStack(spacing: 8) {
-                        MonochromeButton("Confirm Region", isActive: true, action: onConfirm)
+                        MonochromeButton("Start Recording", isActive: true, action: onStartRecording)
                         MonochromeButton(
                             settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
                             isActive: settingsStore.settings.pipEnabled

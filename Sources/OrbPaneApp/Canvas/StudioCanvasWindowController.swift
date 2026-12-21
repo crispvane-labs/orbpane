@@ -212,8 +212,22 @@ private struct StudioCanvasRootView: View {
                     }
 
                     if revealedToolbarMode == .textMode {
+                        if noteController.hasAnyNoteContent {
+                            MonochromeButton("Clear Note", isActive: false) {
+                                noteController.clearNote()
+                            }
+                        }
+                        insertArrowMenu(palette: palette) { style in
+                            noteController.insertArrow(style: style)
+                        }
                         MonochromeButton("Insert Image", isActive: false) {
                             noteController.insertImageFromPanel()
+                        }
+                        MonochromeButton("Insert Lines", isActive: false) {
+                            noteController.insertLine()
+                        }
+                        insertShapesMenu(palette: palette) { kind in
+                            noteController.insertShape(kind: kind)
                         }
                         MonochromeButton("Insert Textbox", isActive: false) {
                             noteController.insertTextbox()
@@ -225,11 +239,6 @@ private struct StudioCanvasRootView: View {
                             settingsStore.settings.canvasMode = .textMode
                             youtubeError = nil
                             showYouTubePicker.toggle()
-                        }
-                        if noteController.hasAnyNoteContent {
-                            MonochromeButton("Clear Note", isActive: false) {
-                                noteController.clearNote()
-                            }
                         }
                     }
 
@@ -281,11 +290,23 @@ private struct StudioCanvasRootView: View {
                     }
 
                     if revealedToolbarMode == .mediaBackdrop {
+                        MonochromeButton("Clear Slide", isActive: false) {
+                            mediaController.clearMedia(resetCount: true)
+                        }
+                        insertArrowMenu(palette: palette) { style in
+                            mediaController.insertArrowOnCurrentSlide(style: style)
+                        }
                         MonochromeButton("Insert Backdrop", isActive: false) {
                             mediaController.insertAnyBackdropMediaFromPanel()
                         }
                         MonochromeButton("Insert Image", isActive: false) {
                             mediaController.insertEmbeddedImageOnCurrentSlide()
+                        }
+                        MonochromeButton("Insert Lines", isActive: false) {
+                            mediaController.insertLineOnCurrentSlide()
+                        }
+                        insertShapesMenu(palette: palette) { kind in
+                            mediaController.insertShapeOnCurrentSlide(kind: kind)
                         }
                         MonochromeButton("Insert Textbox", isActive: false) {
                             mediaController.insertTextboxOnCurrentSlide()
@@ -297,11 +318,6 @@ private struct StudioCanvasRootView: View {
                             settingsStore.settings.canvasMode = .mediaBackdrop
                             youtubeError = nil
                             showYouTubePicker.toggle()
-                        }
-                        if mediaController.currentSlideHasAnyContent {
-                            MonochromeButton("Clear Slide", isActive: false) {
-                                mediaController.clearMedia(resetCount: true)
-                            }
                         }
                     }
 
@@ -461,6 +477,9 @@ private struct StudioCanvasRootView: View {
                                         onRemove: {
                                             mediaController.removeSlideObject(id: obj.id)
                                         },
+                                        fontFamilyRaw: settingsStore.settings.textFontFamily,
+                                        fontColorHex: settingsStore.settings.textFontColorHex,
+                                        colorScheme: colorScheme,
                                         palette: palette
                                     )
                                 }
@@ -495,6 +514,9 @@ private struct StudioCanvasRootView: View {
                                 onRemove: {
                                     noteController.removeObject(id: obj.id)
                                 },
+                                fontFamilyRaw: settingsStore.settings.textFontFamily,
+                                fontColorHex: settingsStore.settings.textFontColorHex,
+                                colorScheme: colorScheme,
                                 palette: palette
                             )
                         }
@@ -567,6 +589,56 @@ private struct StudioCanvasRootView: View {
                 await pipEngine.start()
             }
         }
+    }
+
+    private func insertArrowMenu(
+        palette: MonochromePalette,
+        onSelect: @escaping (CanvasArrowStyle) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(CanvasArrowStyle.allCases) { style in
+                Button(style.displayTitle) {
+                    onSelect(style)
+                }
+            }
+        } label: {
+            Text("Insert Arrow ⌄")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.buttonForeground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.buttonBackground)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private func insertShapesMenu(
+        palette: MonochromePalette,
+        onSelect: @escaping (CanvasShapeKind) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(CanvasShapeKind.allCases) { kind in
+                Button(kind.displayTitle) {
+                    onSelect(kind)
+                }
+            }
+        } label: {
+            Text("Insert Shapes ⌄")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.buttonForeground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.buttonBackground)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     private func insertYouTubeIntoActiveCanvasMode(_ rawURL: String) -> Bool {
@@ -884,6 +956,9 @@ private struct DraggableEmbeddedObjectView: View {
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
     let onUpdateTextbox: (String) -> Void
     let onRemove: () -> Void
+    let fontFamilyRaw: String
+    let fontColorHex: String
+    let colorScheme: ColorScheme
     let palette: MonochromePalette
 
     @State private var dragStartDocX: CGFloat?
@@ -983,6 +1058,9 @@ private struct DraggableEmbeddedObjectView: View {
         case .video(let url): return "Drag Video — \(url.lastPathComponent)"
         case .youtube(let id, _, _): return "Drag YouTube — \(id)"
         case .textbox: return "Drag Textbox"
+        case .line: return "Drag Line"
+        case .arrow(let style): return "Drag \(style.displayTitle)"
+        case .shape(let kind): return "Drag \(kind.displayTitle)"
         }
     }
 
@@ -1006,17 +1084,26 @@ private struct DraggableEmbeddedObjectView: View {
         case .youtube(let videoID, _, _):
             YouTubeEmbedWebView(videoID: videoID)
         case .textbox(let text):
-            TextEditor(
-                text: Binding(
-                    get: { text },
-                    set: { onUpdateTextbox($0) }
-                )
+            AutoSizingTextboxEditor(
+                text: text,
+                boxSize: CGSize(width: object.width, height: max(60, object.height - 24)),
+                fontFamilyRaw: fontFamilyRaw,
+                fontColorHex: fontColorHex,
+                colorScheme: colorScheme,
+                onTextChanged: onUpdateTextbox
             )
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(palette.primaryText)
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .background(palette.windowBackground)
+        case .line:
+            CanvasVectorLineView(color: palette.primaryText)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
+        case .arrow(let style):
+            CanvasVectorArrowView(style: style, color: palette.primaryText)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
+        case .shape(let kind):
+            CanvasVectorShapeView(kind: kind, color: palette.primaryText)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
         }
     }
 
@@ -1038,6 +1125,88 @@ private struct DraggableEmbeddedObjectView: View {
                 dragStartDocX = nil
                 dragStartDocY = nil
             }
+    }
+}
+
+private struct CanvasVectorLineView: View {
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            Path { p in
+                let midY = geo.size.height / 2.0
+                p.move(to: CGPoint(x: 16, y: midY))
+                p.addLine(to: CGPoint(x: max(20, geo.size.width - 16), y: midY))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        }
+    }
+}
+
+private struct CanvasVectorArrowView: View {
+    let style: CanvasArrowStyle
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let midY = geo.size.height / 2.0
+            let startX: CGFloat = 18
+            let endX: CGFloat = max(44, geo.size.width - 18)
+            let head: CGFloat = min(18, geo.size.height * 0.28)
+
+            Path { p in
+                // Shaft
+                p.move(to: CGPoint(x: startX, y: midY))
+                p.addLine(to: CGPoint(x: endX, y: midY))
+                // Right head (always present)
+                p.move(to: CGPoint(x: endX - head, y: midY - head * 0.7))
+                p.addLine(to: CGPoint(x: endX, y: midY))
+                p.addLine(to: CGPoint(x: endX - head, y: midY + head * 0.7))
+                // Left head (Double Head Arrow)
+                if style == .doubleHead {
+                    p.move(to: CGPoint(x: startX + head, y: midY - head * 0.7))
+                    p.addLine(to: CGPoint(x: startX, y: midY))
+                    p.addLine(to: CGPoint(x: startX + head, y: midY + head * 0.7))
+                }
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+private struct CanvasVectorShapeView: View {
+    let kind: CanvasShapeKind
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let insetRect = CGRect(x: 14, y: 14, width: max(20, geo.size.width - 28), height: max(20, geo.size.height - 28))
+            switch kind {
+            case .rectangle:
+                Path { p in p.addRect(insetRect) }
+                    .stroke(color, lineWidth: 5)
+            case .circle:
+                Path { p in p.addEllipse(in: insetRect) }
+                    .stroke(color, lineWidth: 5)
+            case .triangle:
+                Path { p in
+                    p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
+                    p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
+                    p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
+                    p.closeSubpath()
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+            case .diamond:
+                Path { p in
+                    p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
+                    p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.midY))
+                    p.addLine(to: CGPoint(x: insetRect.midX, y: insetRect.maxY))
+                    p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.midY))
+                    p.closeSubpath()
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+            }
+        }
     }
 }
 

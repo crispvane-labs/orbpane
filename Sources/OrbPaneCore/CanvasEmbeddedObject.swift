@@ -1,11 +1,46 @@
 import Foundation
 import CoreGraphics
 
+public enum CanvasArrowStyle: String, Equatable, CaseIterable, Sendable, Identifiable {
+    case singleHead
+    case doubleHead
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .singleHead: return "Single Head Arrow"
+        case .doubleHead: return "Double Head Arrow"
+        }
+    }
+}
+
+public enum CanvasShapeKind: String, Equatable, CaseIterable, Sendable, Identifiable {
+    case circle
+    case diamond
+    case rectangle
+    case triangle
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .circle: return "Circle"
+        case .diamond: return "Diamond"
+        case .rectangle: return "Rectangle"
+        case .triangle: return "Triangle"
+        }
+    }
+}
+
 public enum EmbeddedMediaKind: Equatable, Sendable {
     case image(URL)
     case video(URL)
     case youtube(videoID: String, embedURL: URL, originalURL: String)
     case textbox(text: String)
+    case line
+    case arrow(style: CanvasArrowStyle)
+    case shape(kind: CanvasShapeKind)
 }
 
 public struct RawWindowDescriptor: Equatable, Sendable {

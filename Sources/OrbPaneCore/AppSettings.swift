@@ -33,16 +33,13 @@ public enum CaptureMode: String, Codable, CaseIterable, Sendable, Identifiable {
 }
 
 public enum RecordingStartTimer: Int, Codable, CaseIterable, Sendable, Identifiable {
-    case none = 0
-    case fiveSeconds = 5
     case tenSeconds = 10
 
     public var id: Int { rawValue }
+    public static let defaultCountdownSeconds: Int = 3
 
     public var displayTitle: String {
         switch self {
-        case .none: return "None"
-        case .fiveSeconds: return "5 Seconds"
         case .tenSeconds: return "10 Seconds"
         }
     }
@@ -150,7 +147,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var virtualPointerOutlineColorHex: String
     public var virtualPointerClickRingColorHex: String
 
-    public var recordingStartTimer: RecordingStartTimer
+    /// Default recording countdown is fixed at 3 seconds; when true, uses 10 seconds.
+    public var useTenSecondTimer: Bool
+
+    public var effectiveRecordingCountdownSeconds: Int {
+        useTenSecondTimer ? RecordingStartTimer.tenSeconds.rawValue : RecordingStartTimer.defaultCountdownSeconds
+    }
 
     public var keystrokeHUDEnabled: Bool
     public var keystrokeHUDFadeSeconds: Double
@@ -189,7 +191,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         virtualPointerColorHex: String = "#000000",
         virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
         virtualPointerClickRingColorHex: String = "#FF3B30",
-        recordingStartTimer: RecordingStartTimer = .none,
+        useTenSecondTimer: Bool = false,
         keystrokeHUDEnabled: Bool = true,
         keystrokeHUDFadeSeconds: Double = 2.0,
         pipEnabled: Bool = true,
@@ -223,7 +225,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.virtualPointerColorHex = virtualPointerColorHex
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
-        self.recordingStartTimer = recordingStartTimer
+        self.useTenSecondTimer = useTenSecondTimer
         self.keystrokeHUDEnabled = keystrokeHUDEnabled
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
         self.pipEnabled = pipEnabled

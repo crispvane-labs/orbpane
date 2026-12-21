@@ -71,6 +71,18 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .textbox = $0.kind { return true }; return false }.count
     }
 
+    private var totalEmbeddedLineCount: Int {
+        slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .line = $0.kind { return true }; return false }.count
+    }
+
+    private var totalEmbeddedArrowCount: Int {
+        slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .arrow = $0.kind { return true }; return false }.count
+    }
+
+    private var totalEmbeddedShapeCount: Int {
+        slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .shape = $0.kind { return true }; return false }.count
+    }
+
     // MARK: - Google Slides–Style Deck Management
 
     public func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) {
@@ -393,6 +405,63 @@ public final class MediaBackdropController: ObservableObject {
             updated[idx].kind = .textbox(text: text)
             slideDeck.updateCurrentEmbeddedObjects(updated)
         }
+    }
+
+    public func insertLineOnCurrentSlide() {
+        guard CanvasSecurityLimits.canInsert(currentCount: totalEmbeddedLineCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded lines allowed."
+            return
+        }
+        let count = currentSlideEmbeddedObjects.count
+        let obj = CanvasEmbeddedObject(
+            kind: .line,
+            docX: 56 + CGFloat(count % 4) * 28,
+            docY: 80 + CGFloat(count % 4) * 24,
+            width: 320,
+            height: 100
+        )
+        var updated = currentSlideEmbeddedObjects
+        updated.append(obj)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+        limitNotice = nil
+    }
+
+    public func insertArrowOnCurrentSlide(style: CanvasArrowStyle) {
+        guard CanvasSecurityLimits.canInsert(currentCount: totalEmbeddedArrowCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded arrows allowed."
+            return
+        }
+        let count = currentSlideEmbeddedObjects.count
+        let obj = CanvasEmbeddedObject(
+            kind: .arrow(style: style),
+            docX: 56 + CGFloat(count % 4) * 28,
+            docY: 80 + CGFloat(count % 4) * 24,
+            width: 320,
+            height: 100
+        )
+        var updated = currentSlideEmbeddedObjects
+        updated.append(obj)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+        limitNotice = nil
+    }
+
+    public func insertShapeOnCurrentSlide(kind: CanvasShapeKind) {
+        guard CanvasSecurityLimits.canInsert(currentCount: totalEmbeddedShapeCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded shapes allowed."
+            return
+        }
+        let count = currentSlideEmbeddedObjects.count
+        let obj = CanvasEmbeddedObject(
+            kind: .shape(kind: kind),
+            docX: 56 + CGFloat(count % 4) * 28,
+            docY: 80 + CGFloat(count % 4) * 24,
+            width: 240,
+            height: 200
+        )
+        var updated = currentSlideEmbeddedObjects
+        updated.append(obj)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+        limitNotice = nil
     }
 
     public func updateSlideObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {
