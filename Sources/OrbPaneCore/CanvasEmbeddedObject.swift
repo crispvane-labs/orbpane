@@ -5,6 +5,84 @@ public enum EmbeddedMediaKind: Equatable, Sendable {
     case image(URL)
     case video(URL)
     case youtube(videoID: String, embedURL: URL, originalURL: String)
+    case textbox(text: String)
+}
+
+public struct RawWindowDescriptor: Equatable, Sendable {
+    public let id: UInt32
+    public let appName: String
+    public let title: String
+
+    public init(id: UInt32, appName: String, title: String) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+    }
+}
+
+public struct FormattedWindowEntry: Equatable, Sendable {
+    public let id: UInt32
+    public let appName: String
+    public let title: String
+    public let displayLabel: String
+
+    public init(id: UInt32, appName: String, title: String, displayLabel: String) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.displayLabel = displayLabel
+    }
+}
+
+public enum WindowListFormatter {
+    /// Formats each window as "App Name — Window Title" (or "App Name" if untitled/identical),
+    /// sorts alphabetically (case-insensitive), and appends a unique ascending numeric index
+    /// starting from "1" whenever multiple entries share the exact same label.
+    public static func formatAndSort(_ raw: [RawWindowDescriptor]) -> [FormattedWindowEntry] {
+        let baseEntries: [(raw: RawWindowDescriptor, baseLabel: String)] = raw.map { item in
+            let cleanApp = item.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base: String
+            if cleanTitle.isEmpty || cleanTitle.caseInsensitiveCompare(cleanApp) == .orderedSame {
+                base = cleanApp
+            } else {
+                base = "\(cleanApp) — \(cleanTitle)"
+            }
+            return (item, base)
+        }
+
+        let sorted = baseEntries.sorted { lhs, rhs in
+            let cmp = lhs.baseLabel.localizedCaseInsensitiveCompare(rhs.baseLabel)
+            if cmp != .orderedSame {
+                return cmp == .orderedAscending
+            }
+            return lhs.raw.id < rhs.raw.id
+        }
+
+        var totalCounts: [String: Int] = [:]
+        for entry in sorted {
+            totalCounts[entry.baseLabel.lowercased(), default: 0] += 1
+        }
+
+        var runningIndex: [String: Int] = [:]
+        return sorted.map { entry in
+            let key = entry.baseLabel.lowercased()
+            let finalLabel: String
+            if (totalCounts[key] ?? 0) > 1 {
+                let nextNum = (runningIndex[key] ?? 0) + 1
+                runningIndex[key] = nextNum
+                finalLabel = "\(entry.baseLabel) \(nextNum)"
+            } else {
+                finalLabel = entry.baseLabel
+            }
+            return FormattedWindowEntry(
+                id: entry.raw.id,
+                appName: entry.raw.appName,
+                title: entry.raw.title,
+                displayLabel: finalLabel
+            )
+        }
+    }
 }
 
 public enum YouTubeURLParser {

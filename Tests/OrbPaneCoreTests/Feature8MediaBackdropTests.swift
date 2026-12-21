@@ -107,4 +107,25 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(RecordingStartTimer.allCases.map(\.rawValue), [0, 5, 10])
         XCTAssertEqual(AppSettings().recordingStartTimer, .none)
     }
+
+    func testWindowListFormatterSortsAlphabeticallyAndDisambiguatesIdenticalLabels() {
+        let raw = [
+            RawWindowDescriptor(id: 10, appName: "Finder", title: ""),
+            RawWindowDescriptor(id: 20, appName: "Finder", title: ""),
+            RawWindowDescriptor(id: 30, appName: "Claude", title: "Notes"),
+            RawWindowDescriptor(id: 40, appName: "Finder", title: "Downloads"),
+            RawWindowDescriptor(id: 50, appName: "App Store", title: "App Store")
+        ]
+        let formatted = WindowListFormatter.formatAndSort(raw)
+        XCTAssertEqual(
+            formatted.map(\.displayLabel),
+            [
+                "App Store",
+                "Claude — Notes",
+                "Finder 1",
+                "Finder 2",
+                "Finder — Downloads"
+            ]
+        )
+    }
 }

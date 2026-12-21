@@ -31,6 +31,10 @@ public final class NoteCanvasController: ObservableObject {
         embeddedObjects.filter { if case .youtube = $0.kind { return true }; return false }.count
     }
 
+    public var embeddedTextboxCount: Int {
+        embeddedObjects.filter { if case .textbox = $0.kind { return true }; return false }.count
+    }
+
     /// High-resolution Lanczos-upscaled NSImages cached by object ID
     public var highResImages: [UUID: NSImage] = [:]
     /// Live AVPlayers for embedded local videos cached by object ID
@@ -147,6 +151,30 @@ public final class NoteCanvasController: ObservableObject {
         limitNotice = nil
         refreshExclusionAndFont?()
         return true
+    }
+
+    public func insertTextbox() {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedTextboxCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded textboxes allowed."
+            return
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .textbox(text: ""),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 340,
+            height: 180
+        )
+        embeddedObjects.append(obj)
+        limitNotice = nil
+        refreshExclusionAndFont?()
+    }
+
+    public func updateTextboxContent(id: UUID, text: String) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .textbox = embeddedObjects[idx].kind {
+            embeddedObjects[idx].kind = .textbox(text: text)
+        }
     }
 
     public func updateObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {

@@ -13,7 +13,7 @@ public final class RegionSelectionOverlayController {
         initialNormalized: NormalizedRegionRect,
         pipEngine: WebcamPiPEngine,
         settingsStore: AppSettingsStore,
-        onConfirm: @escaping (NormalizedRegionRect) -> Void,
+        onConfirm: @escaping (NormalizedRegionRect, CGDirectDisplayID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
         dismiss()
@@ -64,10 +64,15 @@ public final class RegionSelectionOverlayController {
             settingsStore: settingsStore,
             onConfirm: { [weak self, weak overlayPanel] in
                 guard let overlayPanel else { return }
-                let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: displayFrame)
-                let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: displayFrame.size)
+                // Use the actual display where the user placed the custom region box (supports external monitors!)
+                let targetScreen = overlayPanel.screen ?? screen
+                let targetDisplayFrame = targetScreen.frame
+                let targetDisplayID: CGDirectDisplayID? = (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+                    .map { CGDirectDisplayID($0.uint32Value) }
+                let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: targetDisplayFrame)
+                let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
                 self?.dismissAndRestoreWindows()
-                onConfirm(normalized)
+                onConfirm(normalized, targetDisplayID)
             },
             onCancel: { [weak self] in
                 self?.dismissAndRestoreWindows()

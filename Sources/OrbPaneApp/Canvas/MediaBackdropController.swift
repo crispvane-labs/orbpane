@@ -67,6 +67,10 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .youtube = $0.kind { return true }; return false }.count
     }
 
+    private var totalEmbeddedTextboxCount: Int {
+        slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .textbox = $0.kind { return true }; return false }.count
+    }
+
     // MARK: - Google Slides–Style Deck Management
 
     public func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) {
@@ -361,6 +365,34 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.updateCurrentEmbeddedObjects(updated)
         limitNotice = nil
         return true
+    }
+
+    public func insertTextboxOnCurrentSlide() {
+        guard CanvasSecurityLimits.canInsert(currentCount: totalEmbeddedTextboxCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) embedded textboxes allowed."
+            return
+        }
+        let count = currentSlideEmbeddedObjects.count
+        let obj = CanvasEmbeddedObject(
+            kind: .textbox(text: ""),
+            docX: 56 + CGFloat(count % 4) * 28,
+            docY: 80 + CGFloat(count % 4) * 24,
+            width: 340,
+            height: 180
+        )
+        var updated = currentSlideEmbeddedObjects
+        updated.append(obj)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+        limitNotice = nil
+    }
+
+    public func updateSlideTextboxContent(id: UUID, text: String) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        if case .textbox = updated[idx].kind {
+            updated[idx].kind = .textbox(text: text)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
+        }
     }
 
     public func updateSlideObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {

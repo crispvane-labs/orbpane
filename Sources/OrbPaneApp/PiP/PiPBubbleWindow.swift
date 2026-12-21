@@ -117,6 +117,31 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
+    public func positionInsideGlobalRect(
+        _ globalRect: CGRect,
+        normalized: NormalizedPiPRect,
+        isCustomPositioned: Bool
+    ) {
+        guard let panel else { return }
+        let bounded = PiPGeometryMath.boundedFrame(
+            in: globalRect.size,
+            normalized: normalized,
+            isCustomPositioned: isCustomPositioned,
+            margin: 16,
+            minSide: 120
+        )
+        let appKitY = globalRect.origin.y + max(0, globalRect.height - bounded.origin.y - bounded.height)
+        let frame = NSRect(
+            x: globalRect.origin.x + bounded.origin.x,
+            y: appKitY,
+            width: bounded.width,
+            height: bounded.height
+        )
+        isProgrammaticFrameUpdate = true
+        panel.setFrame(frame, display: true, animate: false)
+        isProgrammaticFrameUpdate = false
+    }
+
     public func resetFrame(to normalized: NormalizedPiPRect, targetScreen: NSScreen? = nil) {
         guard let panel else { return }
         let screenFrame = (targetScreen ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame

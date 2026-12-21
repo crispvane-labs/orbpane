@@ -185,7 +185,7 @@ private struct StudioCanvasRootView: View {
     let onSyncPagingOverlay: (Bool, CGFloat, CGFloat) -> Void
     let onOpenSettings: () -> Void
 
-    @State private var revealedToolbarMode: CanvasMode? = nil
+    @State private var revealedToolbarMode: CanvasMode = .textMode
     @State private var showYouTubePicker: Bool = false
     @State private var youtubeQueryInput: String = ""
     @State private var youtubeSearchResults: [YouTubeSearchResult] = []
@@ -214,6 +214,9 @@ private struct StudioCanvasRootView: View {
                     if revealedToolbarMode == .textMode {
                         MonochromeButton("Insert Image", isActive: false) {
                             noteController.insertImageFromPanel()
+                        }
+                        MonochromeButton("Insert Textbox", isActive: false) {
+                            noteController.insertTextbox()
                         }
                         MonochromeButton("Insert Video", isActive: false) {
                             noteController.insertVideoFromPanel()
@@ -284,6 +287,9 @@ private struct StudioCanvasRootView: View {
                         MonochromeButton("Insert Image", isActive: false) {
                             mediaController.insertEmbeddedImageOnCurrentSlide()
                         }
+                        MonochromeButton("Insert Textbox", isActive: false) {
+                            mediaController.insertTextboxOnCurrentSlide()
+                        }
                         MonochromeButton("Insert Video", isActive: false) {
                             mediaController.insertEmbeddedVideoOnCurrentSlide()
                         }
@@ -314,6 +320,7 @@ private struct StudioCanvasRootView: View {
             .padding(12)
             .background(palette.windowBackground)
             .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
+            .zIndex(10)
 
             if let activeLimitNotice = noteController.limitNotice ?? mediaController.limitNotice {
                 HStack(spacing: 10) {
@@ -448,6 +455,9 @@ private struct StudioCanvasRootView: View {
                                         onUpdateFrame: { x, y, w, h in
                                             mediaController.updateSlideObjectFrame(id: obj.id, docX: x, docY: y, width: w, height: h)
                                         },
+                                        onUpdateTextbox: { newText in
+                                            mediaController.updateSlideTextboxContent(id: obj.id, text: newText)
+                                        },
                                         onRemove: {
                                             mediaController.removeSlideObject(id: obj.id)
                                         },
@@ -457,6 +467,7 @@ private struct StudioCanvasRootView: View {
                             }
                             .frame(width: slideStageSize.width, height: slideStageSize.height)
                             .clipped()
+                            .contentShape(Rectangle())
                         }
                     } else {
                         TextModeNoteEditorRepresentable(
@@ -477,6 +488,9 @@ private struct StudioCanvasRootView: View {
                                 player: noteController.videoPlayers[obj.id],
                                 onUpdateFrame: { x, y, w, h in
                                     noteController.updateObjectFrame(id: obj.id, docX: x, docY: y, width: w, height: h)
+                                },
+                                onUpdateTextbox: { newText in
+                                    noteController.updateTextboxContent(id: obj.id, text: newText)
                                 },
                                 onRemove: {
                                     noteController.removeObject(id: obj.id)
@@ -500,7 +514,9 @@ private struct StudioCanvasRootView: View {
                 }
                 .coordinateSpace(name: "studioCanvas")
                 .clipped()
+                .contentShape(Rectangle())
             }
+            .zIndex(1)
 
             if settingsStore.settings.canvasMode == .mediaBackdrop && mediaController.mediaKind.isVideo {
                 HStack(spacing: 10) {
@@ -545,6 +561,7 @@ private struct StudioCanvasRootView: View {
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
         .task {
+            revealedToolbarMode = (settingsStore.settings.canvasMode == .mediaBackdrop) ? .mediaBackdrop : .textMode
             if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
                 pipEngine.syncConfig(from: settingsStore.settings)
                 await pipEngine.start()
@@ -677,6 +694,8 @@ private struct StudioCanvasRootView: View {
                         .scaledToFill()
                         .frame(width: size.width, height: size.height)
                         .clipped()
+                        .contentShape(Rectangle())
+                        .allowsHitTesting(false)
                 }
 
             case .video:
@@ -684,6 +703,8 @@ private struct StudioCanvasRootView: View {
                     CanvasAVPlayerRepresentable(player: player, videoGravity: .resizeAspectFill)
                         .frame(width: size.width, height: size.height)
                         .clipped()
+                        .contentShape(Rectangle())
+                        .allowsHitTesting(false)
                 }
 
             case .none:
@@ -861,6 +882,7 @@ private struct DraggableEmbeddedObjectView: View {
     let image: NSImage?
     let player: AVPlayer?
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
+    let onUpdateTextbox: (String) -> Void
     let onRemove: () -> Void
     let palette: MonochromePalette
 
@@ -960,6 +982,7 @@ private struct DraggableEmbeddedObjectView: View {
         case .image(let url): return "Drag Image — \(url.lastPathComponent)"
         case .video(let url): return "Drag Video — \(url.lastPathComponent)"
         case .youtube(let id, _, _): return "Drag YouTube — \(id)"
+        case .textbox: return "Drag Textbox"
         }
     }
 
@@ -982,6 +1005,18 @@ private struct DraggableEmbeddedObjectView: View {
             }
         case .youtube(let videoID, _, _):
             YouTubeEmbedWebView(videoID: videoID)
+        case .textbox(let text):
+            TextEditor(
+                text: Binding(
+                    get: { text },
+                    set: { onUpdateTextbox($0) }
+                )
+            )
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(palette.primaryText)
+            .scrollContentBackground(.hidden)
+            .padding(8)
+            .background(palette.windowBackground)
         }
     }
 

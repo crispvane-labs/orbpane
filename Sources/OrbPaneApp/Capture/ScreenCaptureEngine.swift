@@ -15,12 +15,13 @@ public struct CapturableWindowInfo: Identifiable, Hashable, Sendable {
     public let id: CGWindowID
     public let title: String
     public let appName: String
+    public let displayLabel: String
 
-    public var displayLabel: String {
-        if title.isEmpty {
-            return appName
-        }
-        return "\(appName) — \(title)"
+    public init(id: CGWindowID, title: String, appName: String, displayLabel: String) {
+        self.id = id
+        self.title = title
+        self.appName = appName
+        self.displayLabel = displayLabel
     }
 }
 
@@ -232,6 +233,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeWriter: MP4RecordingWriter?
     private var activeStateBox: LiveCompositorStateBox?
     private var activeRecordingSettings: AppSettings?
+    private var didShowTemporaryCustomRegionPiP: Bool = false
     private var activeScopedFolderURL: URL?
     private var elapsedTimer: Timer?
     private var pointerPollTimer: Timer?
@@ -429,11 +431,19 @@ public final class ScreenCaptureEngine: ObservableObject {
                 return !(app.applicationName.isEmpty)
             }
             self.rawWindows = filteredWindows
-            self.windows = filteredWindows.map { win in
-                CapturableWindowInfo(
+            let rawDescriptors = filteredWindows.map { win in
+                RawWindowDescriptor(
                     id: win.windowID,
-                    title: win.title ?? "",
-                    appName: win.owningApplication?.applicationName ?? "App"
+                    appName: win.owningApplication?.applicationName ?? "App",
+                    title: win.title ?? ""
+                )
+            }
+            self.windows = WindowListFormatter.formatAndSort(rawDescriptors).map { entry in
+                CapturableWindowInfo(
+                    id: entry.id,
+                    title: entry.title,
+                    appName: entry.appName,
+                    displayLabel: entry.displayLabel
                 )
             }
             if selectedWindowID == nil || !windows.contains(where: { $0.id == selectedWindowID }) {
@@ -470,9 +480,12 @@ public final class ScreenCaptureEngine: ObservableObject {
             initialNormalized: settingsStore.settings.customRegion,
             pipEngine: pipEngine,
             settingsStore: settingsStore,
-            onConfirm: { [weak self] normalized in
+            onConfirm: { [weak self] normalized, confirmedDisplayID in
                 settingsStore.settings.customRegion = normalized
                 settingsStore.settings.captureMode = .customRegion
+                if let confirmedDisplayID {
+                    self?.selectedDisplayID = confirmedDisplayID
+                }
                 self?.statusMessage = "Custom region updated"
             },
             onCancel: { [weak self] in
@@ -583,16 +596,6 @@ public final class ScreenCaptureEngine: ObservableObject {
 
             let captureGlobalRect: CGRect
 
-            let excludedOverlayWindows: [SCWindow] = rawWindows.filter { win in
-                if let pipID = pipWindowController.windowID, win.windowID == pipID {
-                    return true
-                }
-                if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID {
-                    return true
-                }
-                return false
-            }
-
             if let targetWinID = overrideWindowID {
                 let latestContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard let canvasWindow = latestContent.windows.first(where: { $0.windowID == targetWinID }) else {
@@ -606,7 +609,15 @@ public final class ScreenCaptureEngine: ObservableObject {
                     guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                         throw RecordingWriterError.failedToStartWriting("No display selected.")
                     }
-                    filter = SCContentFilter(display: display, excludingWindows: excludedOverlayWindows)
+                    // Fetch ALL live windows (including OrbPane's own floating PiP window!) so SCStream excludes
+                    // our floating PiP overlay and FrameCompositor renders exactly ONE clean PiP bubble without chrome.
+                    let latestContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    let fullScreenExcluded = latestContent.windows.filter { win in
+                        if let pipID = pipWindowController.windowID, win.windowID == pipID { return true }
+                        if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID { return true }
+                        return false
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: fullScreenExcluded)
                     captureGlobalRect = appKitFrame(for: display)
 
                 case .appWindow:
@@ -634,11 +645,40 @@ public final class ScreenCaptureEngine: ObservableObject {
                         width: sourceRect.width,
                         height: sourceRect.height
                     )
-                    // Show dotted boundary box around the custom region during live recording (excluded from capture)
+                    // Show dotted boundary box around the custom region on the target display during live recording
                     recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect)
-                    let refreshedContent = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                    let allWindows = refreshedContent?.windows ?? rawWindows
-                    let customExcluded = allWindows.filter { win in
+                    // Also show live PiP bubble inside the custom region if enabled (excluded from SCStream so .mp4 has 1 clean PiP)
+                    if settings.pipEnabled {
+                        if !pipEngine.isRunning {
+                            pipEngine.syncConfig(from: settings)
+                            await pipEngine.start()
+                        }
+                        if !pipWindowController.isVisible {
+                            let tempStore = AppSettingsStore()
+                            tempStore.settings = settings
+                            pipWindowController.show(pipEngine: pipEngine, settingsStore: tempStore) { [weak self] updatedNorm in
+                                self?.activeStateBox?.updatePiP(
+                                    enabled: settings.pipEnabled,
+                                    normalizedRect: updatedNorm,
+                                    isCustomPositioned: true
+                                )
+                            }
+                            didShowTemporaryCustomRegionPiP = true
+                        }
+                        let norm = NormalizedPiPRect(
+                            x: settings.pipNormalizedX,
+                            y: settings.pipNormalizedY,
+                            width: settings.pipNormalizedWidth,
+                            height: settings.pipNormalizedHeight
+                        )
+                        pipWindowController.positionInsideGlobalRect(
+                            captureGlobalRect,
+                            normalized: norm,
+                            isCustomPositioned: settings.pipIsCustomPositioned
+                        )
+                    }
+                    let refreshedContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    let customExcluded = refreshedContent.windows.filter { win in
                         if let pipID = pipWindowController.windowID, win.windowID == pipID { return true }
                         if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID { return true }
                         return false
@@ -727,6 +767,11 @@ public final class ScreenCaptureEngine: ObservableObject {
         guard isRecording || activeStream != nil else { return }
         stopTimers()
         recordingRegionBorderOverlay.hide()
+        if didShowTemporaryCustomRegionPiP {
+            didShowTemporaryCustomRegionPiP = false
+            pipWindowController.hide()
+            isPiPBubbleVisible = false
+        }
         keystrokeMonitor.stop()
         keystrokeOverlay.hide()
         keystrokeHUDState = KeystrokeHUDState()
