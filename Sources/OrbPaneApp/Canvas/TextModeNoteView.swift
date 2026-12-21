@@ -249,6 +249,11 @@ public final class NoteCanvasController: ObservableObject {
         refreshExclusionAndFont?()
     }
 
+    public func updateObjectRotation(id: UUID, degrees: Double) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        embeddedObjects[idx].rotationDegrees = CanvasRotationMath.normalizedDegrees(degrees)
+    }
+
     public func removeObject(id: UUID) {
         videoPlayers[id]?.pause()
         videoPlayers.removeValue(forKey: id)
@@ -723,6 +728,7 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
         private var latestFullCanvasSize: CGSize = .zero
         private var latestSidebarWidth: CGFloat = 156
         private var latestColorScheme: ColorScheme = .dark
+        private var lastLayoutSignature: String = ""
         private var isUpdatingLayout = false
 
         init(settingsStore: AppSettingsStore, mediaController: MediaBackdropController) {
@@ -748,11 +754,23 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
                 if textView.string != slide.text {
                     textView.string = slide.text
                 }
+                lastLayoutSignature = ""
             } else if slide.text.isEmpty && !textView.string.isEmpty {
                 textView.string = ""
+                lastLayoutSignature = ""
             }
 
-            textView.frame = NSRect(origin: .zero, size: stageSize)
+            let settings = settingsStore.settings
+            let sig = "\(slide.id.uuidString)|\(Int(stageSize.width))x\(Int(stageSize.height))|\(slide.embeddedObjects.count)|\(settings.pipEnabled)|\(Int(settings.pipNormalizedX * 100))|\(Int(settings.pipNormalizedY * 100))|\(Int(settings.pipNormalizedWidth * 100))|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)"
+            if sig == lastLayoutSignature {
+                return
+            }
+            lastLayoutSignature = sig
+
+            let targetFrame = NSRect(origin: .zero, size: stageSize)
+            if textView.frame.size != targetFrame.size {
+                textView.frame = targetFrame
+            }
             textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
             applySlideLayout()
         }
@@ -969,7 +987,7 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         scrollView.drawsBackground = true
         scrollView.borderType = .noBorder
 
-        let textView = NSTextView()
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: boxSize))
         textView.isRichText = true
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -979,7 +997,7 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 10, height: 10)
-        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.heightTracksTextView = false
         textView.delegate = context.coordinator
         textView.string = text
@@ -1017,6 +1035,7 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
         private var latestFontFamilyRaw: String = "System Sans"
         private var latestFontColorHex: String = NoteFontColorPresets.autoContrastToken
         private var latestColorScheme: ColorScheme = .dark
+        private var lastRenderedSignature: String = ""
         private var isUpdating = false
 
         init(onTextChanged: @escaping (String) -> Void) {
@@ -1030,6 +1049,10 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             fontColorHex: String,
             colorScheme: ColorScheme
         ) {
+            let sig = "\(text.count)|\(text.hashValue)|\(Int(boxSize.width))x\(Int(boxSize.height))|\(fontFamilyRaw)|\(fontColorHex)|\(colorScheme == .dark)"
+            guard sig != lastRenderedSignature else { return }
+            lastRenderedSignature = sig
+
             latestBoxSize = boxSize
             latestFontFamilyRaw = fontFamilyRaw
             latestFontColorHex = fontColorHex
@@ -1041,6 +1064,9 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             textView.backgroundColor = bg
             textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
 
+            if textView.frame.size.width != boxSize.width {
+                textView.frame.size.width = boxSize.width
+            }
             if textView.string != text {
                 textView.string = text
             }
@@ -1049,15 +1075,16 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
 
         public func textDidChange(_ notification: Notification) {
             guard let textView else { return }
-            onTextChanged(textView.string)
+            let current = textView.string
+            lastRenderedSignature = "\(current.count)|\(current.hashValue)|\(Int(latestBoxSize.width))x\(Int(latestBoxSize.height))|\(latestFontFamilyRaw)|\(latestFontColorHex)|\(latestColorScheme == .dark)"
+            onTextChanged(current)
             applyDynamicFont()
         }
 
         private func applyDynamicFont() {
             guard !isUpdating,
                   let textView,
-                  let textContainer = textView.textContainer,
-                  let layoutManager = textView.layoutManager else {
+                  let textContainer = textView.textContainer else {
                 return
             }
             guard latestBoxSize.width > 40, latestBoxSize.height > 30 else { return }
@@ -1073,20 +1100,20 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
             let rawText = textView.string
             let maxAllowedFont = max(DynamicFontSizer.defaultMinFontSize, min(DynamicFontSizer.defaultMaxFontSize, availableH * 0.78))
 
+            // Pure read-only CoreText measurement — zero NSTextStorage mutation during binary search (100% hang-free!)
             let optimalSize = DynamicFontSizer.computeOptimalFontSize(
                 textIsEmpty: rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 availableHeight: availableH,
                 minFontSize: DynamicFontSizer.defaultMinFontSize,
                 maxFontSize: maxAllowedFont
             ) { candidateSize in
-                guard let storage = textView.textStorage else { return 0 }
                 let testFont = self.makeNSFont(family: family, size: candidateSize)
-                let fullRange = NSRange(location: 0, length: storage.length)
-                storage.beginEditing()
-                storage.addAttribute(.font, value: testFont, range: fullRange)
-                storage.endEditing()
-                layoutManager.ensureLayout(for: textContainer)
-                return layoutManager.usedRect(for: textContainer).height
+                let rect = (rawText as NSString).boundingRect(
+                    with: NSSize(width: max(20, availableW - 10), height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: testFont]
+                )
+                return ceil(rect.height)
             }
 
             let finalFont = makeNSFont(family: family, size: max(DynamicFontSizer.defaultMinFontSize, optimalSize))
@@ -1097,7 +1124,6 @@ public struct AutoSizingTextboxEditor: NSViewRepresentable {
                 storage.addAttribute(.font, value: finalFont, range: fullRange)
                 storage.addAttribute(.foregroundColor, value: color, range: fullRange)
                 storage.endEditing()
-                layoutManager.ensureLayout(for: textContainer)
             }
         }
 

@@ -474,6 +474,13 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.updateCurrentEmbeddedObjects(updated)
     }
 
+    public func updateSlideObjectRotation(id: UUID, degrees: Double) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        updated[idx].rotationDegrees = CanvasRotationMath.normalizedDegrees(degrees)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+    }
+
     public func removeSlideObject(id: UUID) {
         cleanupEmbeddedObjectResources(id: id)
         var updated = currentSlideEmbeddedObjects

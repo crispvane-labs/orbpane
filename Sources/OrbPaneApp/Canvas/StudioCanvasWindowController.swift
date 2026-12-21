@@ -187,6 +187,10 @@ private struct StudioCanvasRootView: View {
 
     @State private var revealedToolbarMode: CanvasMode = .textMode
     @State private var showYouTubePicker: Bool = false
+    @State private var showTextArrowPopover: Bool = false
+    @State private var showTextShapesPopover: Bool = false
+    @State private var showSlideArrowPopover: Bool = false
+    @State private var showSlideShapesPopover: Bool = false
     @State private var youtubeQueryInput: String = ""
     @State private var youtubeSearchResults: [YouTubeSearchResult] = []
     @State private var isSearchingYouTube: Bool = false
@@ -217,7 +221,7 @@ private struct StudioCanvasRootView: View {
                                 noteController.clearNote()
                             }
                         }
-                        insertArrowMenu(palette: palette) { style in
+                        insertArrowPopoverButton(isPresented: $showTextArrowPopover, palette: palette) { style in
                             noteController.insertArrow(style: style)
                         }
                         MonochromeButton("Insert Image", isActive: false) {
@@ -226,7 +230,7 @@ private struct StudioCanvasRootView: View {
                         MonochromeButton("Insert Lines", isActive: false) {
                             noteController.insertLine()
                         }
-                        insertShapesMenu(palette: palette) { kind in
+                        insertShapesPopoverButton(isPresented: $showTextShapesPopover, palette: palette) { kind in
                             noteController.insertShape(kind: kind)
                         }
                         MonochromeButton("Insert Textbox", isActive: false) {
@@ -293,7 +297,7 @@ private struct StudioCanvasRootView: View {
                         MonochromeButton("Clear Slide", isActive: false) {
                             mediaController.clearMedia(resetCount: true)
                         }
-                        insertArrowMenu(palette: palette) { style in
+                        insertArrowPopoverButton(isPresented: $showSlideArrowPopover, palette: palette) { style in
                             mediaController.insertArrowOnCurrentSlide(style: style)
                         }
                         MonochromeButton("Insert Backdrop", isActive: false) {
@@ -305,7 +309,7 @@ private struct StudioCanvasRootView: View {
                         MonochromeButton("Insert Lines", isActive: false) {
                             mediaController.insertLineOnCurrentSlide()
                         }
-                        insertShapesMenu(palette: palette) { kind in
+                        insertShapesPopoverButton(isPresented: $showSlideShapesPopover, palette: palette) { kind in
                             mediaController.insertShapeOnCurrentSlide(kind: kind)
                         }
                         MonochromeButton("Insert Textbox", isActive: false) {
@@ -471,6 +475,9 @@ private struct StudioCanvasRootView: View {
                                         onUpdateFrame: { x, y, w, h in
                                             mediaController.updateSlideObjectFrame(id: obj.id, docX: x, docY: y, width: w, height: h)
                                         },
+                                        onUpdateRotation: { deg in
+                                            mediaController.updateSlideObjectRotation(id: obj.id, degrees: deg)
+                                        },
                                         onUpdateTextbox: { newText in
                                             mediaController.updateSlideTextboxContent(id: obj.id, text: newText)
                                         },
@@ -507,6 +514,9 @@ private struct StudioCanvasRootView: View {
                                 player: noteController.videoPlayers[obj.id],
                                 onUpdateFrame: { x, y, w, h in
                                     noteController.updateObjectFrame(id: obj.id, docX: x, docY: y, width: w, height: h)
+                                },
+                                onUpdateRotation: { deg in
+                                    noteController.updateObjectRotation(id: obj.id, degrees: deg)
                                 },
                                 onUpdateTextbox: { newText in
                                     noteController.updateTextboxContent(id: obj.id, text: newText)
@@ -591,54 +601,48 @@ private struct StudioCanvasRootView: View {
         }
     }
 
-    private func insertArrowMenu(
+    private func insertArrowPopoverButton(
+        isPresented: Binding<Bool>,
         palette: MonochromePalette,
         onSelect: @escaping (CanvasArrowStyle) -> Void
     ) -> some View {
-        Menu {
-            ForEach(CanvasArrowStyle.allCases) { style in
-                Button(style.displayTitle) {
-                    onSelect(style)
+        MonochromeButton("Insert Arrow ⌄", isActive: isPresented.wrappedValue) {
+            isPresented.wrappedValue.toggle()
+        }
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(CanvasArrowStyle.allCases) { style in
+                    MonochromeButton(style.displayTitle, isActive: false) {
+                        onSelect(style)
+                        isPresented.wrappedValue = false
+                    }
                 }
             }
-        } label: {
-            Text("Insert Arrow ⌄")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(palette.buttonForeground)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.buttonBackground)
-                )
+            .padding(10)
+            .background(palette.windowBackground)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 
-    private func insertShapesMenu(
+    private func insertShapesPopoverButton(
+        isPresented: Binding<Bool>,
         palette: MonochromePalette,
         onSelect: @escaping (CanvasShapeKind) -> Void
     ) -> some View {
-        Menu {
-            ForEach(CanvasShapeKind.allCases) { kind in
-                Button(kind.displayTitle) {
-                    onSelect(kind)
+        MonochromeButton("Insert Shapes ⌄", isActive: isPresented.wrappedValue) {
+            isPresented.wrappedValue.toggle()
+        }
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(CanvasShapeKind.allCases) { kind in
+                    MonochromeButton(kind.displayTitle, isActive: false) {
+                        onSelect(kind)
+                        isPresented.wrappedValue = false
+                    }
                 }
             }
-        } label: {
-            Text("Insert Shapes ⌄")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(palette.buttonForeground)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.buttonBackground)
-                )
+            .padding(10)
+            .background(palette.windowBackground)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 
     private func insertYouTubeIntoActiveCanvasMode(_ rawURL: String) -> Bool {
@@ -954,6 +958,7 @@ private struct DraggableEmbeddedObjectView: View {
     let image: NSImage?
     let player: AVPlayer?
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
+    let onUpdateRotation: (Double) -> Void
     let onUpdateTextbox: (String) -> Void
     let onRemove: () -> Void
     let fontFamilyRaw: String
@@ -965,6 +970,8 @@ private struct DraggableEmbeddedObjectView: View {
     @State private var dragStartDocY: CGFloat?
     @State private var resizeStartW: CGFloat?
     @State private var resizeStartH: CGFloat?
+    @State private var rotateStartAngle: Double?
+    @State private var rotateInitialDegrees: Double?
     @State private var isPlayingLocalVideo: Bool = false
 
     var body: some View {
@@ -994,6 +1001,22 @@ private struct DraggableEmbeddedObjectView: View {
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(palette.buttonForeground)
                     }
+                    Button("↺") {
+                        onUpdateRotation(object.rotationDegrees - 15.0)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(palette.buttonForeground)
+                    .help("Rotate counter-clockwise 15°")
+
+                    Button("↻") {
+                        onUpdateRotation(object.rotationDegrees + 15.0)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(palette.buttonForeground)
+                    .help("Rotate clockwise 15°")
+
                     Button("×") {
                         onRemove()
                     }
@@ -1015,6 +1038,40 @@ private struct DraggableEmbeddedObjectView: View {
             .frame(width: object.width, height: object.height)
             .background(palette.windowBackground)
             .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1.5))
+
+            // Bottom-left 360° free-rotation handle (drag clockwise or counter-clockwise; double-click to reset to 0°)
+            Circle()
+                .fill(palette.buttonBackground)
+                .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
+                .frame(width: 24, height: 24)
+                .overlay(
+                    Text("↻")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                )
+                .contentShape(Circle())
+                .onTapGesture(count: 2) {
+                    onUpdateRotation(0)
+                }
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("studioCanvas"))
+                        .onChanged { value in
+                            let objCenter = CGPoint(x: centerX, y: centerY)
+                            let currentAngle = CanvasRotationMath.angleDegrees(from: objCenter, to: value.location)
+                            if rotateStartAngle == nil {
+                                rotateStartAngle = currentAngle
+                                rotateInitialDegrees = object.rotationDegrees
+                            }
+                            let delta = currentAngle - (rotateStartAngle ?? currentAngle)
+                            onUpdateRotation((rotateInitialDegrees ?? object.rotationDegrees) + delta)
+                        }
+                        .onEnded { _ in
+                            rotateStartAngle = nil
+                            rotateInitialDegrees = nil
+                        }
+                )
+                .help("Drag clockwise or counter-clockwise to rotate 360° (double-click to reset)")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
 
             // Corner resize handle (upscales smoothly while keeping aspect ratio)
             Circle()
@@ -1049,6 +1106,7 @@ private struct DraggableEmbeddedObjectView: View {
                 )
         }
         .frame(width: object.width, height: object.height)
+        .rotationEffect(.degrees(object.rotationDegrees))
         .position(x: centerX, y: centerY)
     }
 

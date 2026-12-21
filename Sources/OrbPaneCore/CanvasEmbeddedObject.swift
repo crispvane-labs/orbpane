@@ -252,6 +252,20 @@ public enum YouTubeSearchParser {
     }
 }
 
+public enum CanvasRotationMath {
+    /// Normalizes any clockwise or counter-clockwise angle into `[0, 360)`.
+    public static func normalizedDegrees(_ raw: Double) -> Double {
+        let mod = raw.truncatingRemainder(dividingBy: 360.0)
+        return mod < 0 ? mod + 360.0 : mod
+    }
+
+    /// Computes angle in degrees from `center` to `point` (clockwise positive in top-left SwiftUI coords).
+    public static func angleDegrees(from center: CGPoint, to point: CGPoint) -> Double {
+        let radians = atan2(Double(point.y - center.y), Double(point.x - center.x))
+        return normalizedDegrees(radians * 180.0 / .pi)
+    }
+}
+
 public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
     public let id: UUID
     public var kind: EmbeddedMediaKind
@@ -260,6 +274,8 @@ public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
     public var docY: CGFloat
     public var width: CGFloat
     public var height: CGFloat
+    /// 360-degree clockwise/counter-clockwise rotation angle in degrees `[0, 360)`
+    public var rotationDegrees: Double
 
     public init(
         id: UUID = UUID(),
@@ -267,7 +283,8 @@ public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
         docX: CGFloat = 48,
         docY: CGFloat = 140,
         width: CGFloat = 384,
-        height: CGFloat = 216
+        height: CGFloat = 216,
+        rotationDegrees: Double = 0
     ) {
         self.id = id
         self.kind = kind
@@ -275,6 +292,7 @@ public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
         self.docY = max(0, docY)
         self.width = min(max(width, 140), 960)
         self.height = min(max(height, 100), 720)
+        self.rotationDegrees = CanvasRotationMath.normalizedDegrees(rotationDegrees)
     }
 
     /// Computes the NSTextContainer exclusion rectangle in document coordinates so typed text

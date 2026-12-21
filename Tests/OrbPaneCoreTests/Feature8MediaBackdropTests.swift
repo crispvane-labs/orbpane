@@ -110,6 +110,12 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(AppSettings(useTenSecondTimer: true).effectiveRecordingCountdownSeconds, 10)
         XCTAssertEqual(CanvasArrowStyle.allCases, [.singleHead, .doubleHead])
         XCTAssertEqual(CanvasShapeKind.allCases, [.circle, .diamond, .rectangle, .triangle])
+
+        // 360-degree clockwise and counter-clockwise rotation normalization
+        XCTAssertEqual(CanvasRotationMath.normalizedDegrees(0), 0, accuracy: 0.001)
+        XCTAssertEqual(CanvasRotationMath.normalizedDegrees(375), 15, accuracy: 0.001)
+        XCTAssertEqual(CanvasRotationMath.normalizedDegrees(-15), 345, accuracy: 0.001)
+        XCTAssertEqual(CanvasRotationMath.normalizedDegrees(-360), 0, accuracy: 0.001)
     }
 
     func testWindowListFormatterSortsAlphabeticallyAndDisambiguatesIdenticalLabels() {
