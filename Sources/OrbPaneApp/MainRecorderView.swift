@@ -230,12 +230,17 @@ public struct MainRecorderView: View {
                             .foregroundStyle(palette.secondaryText)
                     }
                 case .customRegion:
-                    HStack(spacing: 12) {
-                        MonochromeButton("Select Custom Region…", isActive: false) {
-                            captureEngine.openRegionSelector(settingsStore: settingsStore)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            MonochromeButton("Select Custom Region…", isActive: false) {
+                                captureEngine.openRegionSelector(settingsStore: settingsStore)
+                            }
+                            let r = settingsStore.settings.customRegion
+                            Text(String(format: "Region: %.0f%% × %.0f%% (offset %.0f%%, %.0f%%)", r.width * 100, r.height * 100, r.x * 100, r.y * 100))
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.secondaryText)
                         }
-                        let r = settingsStore.settings.customRegion
-                        Text(String(format: "Region: %.0f%% × %.0f%% (offset %.0f%%, %.0f%%)", r.width * 100, r.height * 100, r.x * 100, r.y * 100))
+                        Text("Tip: Multi-display recording spans all intersected screens automatically, and turning off System Settings → Desktop & Dock → Displays have separate Spaces lets the dotted box render visually across display edges.")
                             .font(.system(size: 12))
                             .foregroundStyle(palette.secondaryText)
                     }
