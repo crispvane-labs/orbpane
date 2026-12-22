@@ -246,3 +246,70 @@ public final class OutputFolderBookmarkStore: @unchecked Sendable {
         defaults.removeObject(forKey: key)
     }
 }
+
+/// Describes how a multi-display Custom Region intersects one connected display and where
+/// that display's captured slice maps inside the unified stitched recording canvas.
+public struct MultiDisplayRegionSlice: Equatable, Sendable {
+    public let displayIndex: Int
+    public let displayFrame: CGRect
+    public let intersectionGlobalRect: CGRect
+    /// ScreenCaptureKit top-left-origin display-local `sourceRect` for this display.
+    public let sourceLocalTopLeftRect: CGRect
+    /// Normalized `[0, 1]` placement rect inside the stitched recording canvas (bottom-left CoreImage origin).
+    public let canvasNormalizedRect: CGRect
+
+    public init(
+        displayIndex: Int,
+        displayFrame: CGRect,
+        intersectionGlobalRect: CGRect,
+        sourceLocalTopLeftRect: CGRect,
+        canvasNormalizedRect: CGRect
+    ) {
+        self.displayIndex = displayIndex
+        self.displayFrame = displayFrame
+        self.intersectionGlobalRect = intersectionGlobalRect
+        self.sourceLocalTopLeftRect = sourceLocalTopLeftRect
+        self.canvasNormalizedRect = canvasNormalizedRect
+    }
+}
+
+public enum MultiDisplayRegionMath {
+    /// Returns the union bounding box spanning all connected live displays (in AppKit global coordinates).
+    public static func unionFrame(of displayFrames: [CGRect]) -> CGRect {
+        guard let first = displayFrames.first else {
+            return CGRect(x: 0, y: 0, width: 1440, height: 900)
+        }
+        return displayFrames.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    /// Computes every connected display intersected by `globalRegion` (minimum 2×2 pt overlap)
+    /// along with its ScreenCaptureKit `sourceRect` and bottom-left normalized canvas placement rect.
+    public static func intersectingSlices(
+        globalRegion: CGRect,
+        displayFrames: [CGRect]
+    ) -> [MultiDisplayRegionSlice] {
+        guard globalRegion.width > 1, globalRegion.height > 1 else { return [] }
+        var slices: [MultiDisplayRegionSlice] = []
+        for (idx, dispFrame) in displayFrames.enumerated() {
+            let inter = globalRegion.intersection(dispFrame)
+            guard !inter.isNull, inter.width >= 2, inter.height >= 2 else { continue }
+            let localRect = CaptureRegionMath.appKitToDisplayLocalRect(inter, displayFrame: dispFrame)
+            let normRect = CGRect(
+                x: (inter.origin.x - globalRegion.origin.x) / globalRegion.width,
+                y: (inter.origin.y - globalRegion.origin.y) / globalRegion.height,
+                width: inter.width / globalRegion.width,
+                height: inter.height / globalRegion.height
+            )
+            slices.append(
+                MultiDisplayRegionSlice(
+                    displayIndex: idx,
+                    displayFrame: dispFrame,
+                    intersectionGlobalRect: inter,
+                    sourceLocalTopLeftRect: localRect,
+                    canvasNormalizedRect: normRect
+                )
+            )
+        }
+        return slices
+    }
+}

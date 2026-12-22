@@ -2,6 +2,14 @@ import AppKit
 import SwiftUI
 import OrbPaneCore
 
+/// Unconstrained NSPanel subclass that allows dragging and resizing the Custom Region box
+/// freely across ALL connected live displays without AppKit clamping it to a single screen.
+private final class MultiDisplayOverlayPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 @MainActor
 public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
@@ -19,7 +27,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         initialNormalized: NormalizedRegionRect,
         pipEngine: WebcamPiPEngine,
         settingsStore: AppSettingsStore,
-        onStartRecording: @escaping (NormalizedRegionRect, CGDirectDisplayID?) -> Void,
+        onStartRecording: @escaping (NormalizedRegionRect, CGDirectDisplayID?, CGRect) -> Void,
         onCancel: @escaping () -> Void
     ) {
         dismiss()
@@ -51,7 +59,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
             height: max(initialTopLeft.height, 260)
         )
 
-        let overlayPanel = NSPanel(
+        let overlayPanel = MultiDisplayOverlayPanel(
             contentRect: initialGlobal,
             styleMask: [.borderless, .resizable, .nonactivatingPanel],
             backing: .buffered,
@@ -70,17 +78,18 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
             settingsStore: settingsStore,
             onStartRecording: { [weak self, weak overlayPanel] in
                 guard let overlayPanel else { return }
-                // Use the actual display where the user placed the custom region box (supports external monitors!)
+                // Use the exact multi-display global frame (supports spanning 2+ connected live displays!)
+                let globalFrame = overlayPanel.frame
                 let targetScreen = overlayPanel.screen ?? screen
                 let targetDisplayFrame = targetScreen.frame
                 let targetDisplayID: CGDirectDisplayID? = (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
                     .map { CGDirectDisplayID($0.uint32Value) }
-                let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: targetDisplayFrame)
+                let localRect = CaptureRegionMath.appKitToDisplayLocalRect(globalFrame, displayFrame: targetDisplayFrame)
                 let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
                 // Keep OrbPane's home window hidden during the Custom Region recording;
                 // ScreenCaptureEngine.stopRecording() restores it once recording stops.
                 self?.dismiss()
-                onStartRecording(normalized, targetDisplayID)
+                onStartRecording(normalized, targetDisplayID, globalFrame)
             },
             onCancel: { [weak self] in
                 self?.dismissAndRestoreWindows()
@@ -98,11 +107,10 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let handleSize = NSSize(width: 34, height: 34)
         let origins = Self.outsideTopRightHandleOrigins(
             for: overlayPanel.frame,
-            handleSize: handleSize,
-            on: overlayPanel.screen ?? screen
+            handleSize: handleSize
         )
 
-        let movePanel = NSPanel(
+        let movePanel = MultiDisplayOverlayPanel(
             contentRect: NSRect(origin: origins.moveOrigin, size: handleSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -123,7 +131,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         movePanel.orderFrontRegardless()
         self.moveHandlePanel = movePanel
 
-        let handlePanel = NSPanel(
+        let handlePanel = MultiDisplayOverlayPanel(
             contentRect: NSRect(origin: origins.resizeOrigin, size: handleSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -155,21 +163,28 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
 
     private func movePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
         guard let overlayPanel = panel else { return }
-        let nextOrigin = NSPoint(x: overlayPanel.frame.origin.x + deltaX, y: overlayPanel.frame.origin.y + deltaY)
-        overlayPanel.setFrameOrigin(nextOrigin)
+        let unionBounds = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
+        let current = overlayPanel.frame
+        let minX = unionBounds.minX
+        let maxX = max(minX, unionBounds.maxX - current.width)
+        let minY = unionBounds.minY
+        let maxY = max(minY, unionBounds.maxY - current.height)
+        let nextX = min(max(minX, current.origin.x + deltaX), maxX)
+        let nextY = min(max(minY, current.origin.y + deltaY), maxY)
+        overlayPanel.setFrame(NSRect(x: nextX, y: nextY, width: current.width, height: current.height), display: true)
         syncOutsideHandlePositions()
     }
 
     private func resizePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
         guard let overlayPanel = panel else { return }
         let current = overlayPanel.frame
-        let screenFrame = (overlayPanel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        // Anchor bottom-left corner so dragging top-right handle right/up enlarges and left/down shrinks
+        // Use the union of ALL connected live displays so the user can enlarge the Custom Region
+        // box across 2 or more monitors to record multiple displays simultaneously!
+        let unionBounds = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
         let minW: CGFloat = 280
         let minH: CGFloat = 200
-        let maxW = max(minW, screenFrame.maxX - current.origin.x)
-        let maxH = max(minH, screenFrame.maxY - current.origin.y)
+        let maxW = max(minW, unionBounds.maxX - current.origin.x)
+        let maxH = max(minH, unionBounds.maxY - current.origin.y)
         let nextW = min(max(minW, current.width + deltaX), maxW)
         let nextH = min(max(minH, current.height + deltaY), maxH)
         let nextFrame = NSRect(origin: current.origin, size: NSSize(width: nextW, height: nextH))
@@ -182,8 +197,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let handleSize = resizeHandlePanel?.frame.size ?? NSSize(width: 34, height: 34)
         let origins = Self.outsideTopRightHandleOrigins(
             for: overlayPanel.frame,
-            handleSize: handleSize,
-            on: overlayPanel.screen ?? NSScreen.main ?? NSScreen.screens.first
+            handleSize: handleSize
         )
         moveHandlePanel?.setFrameOrigin(origins.moveOrigin)
         resizeHandlePanel?.setFrameOrigin(origins.resizeOrigin)
@@ -191,39 +205,38 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
 
     private static func outsideTopRightHandleOrigins(
         for boxFrame: NSRect,
-        handleSize: NSSize,
-        on screen: NSScreen?
+        handleSize: NSSize
     ) -> (moveOrigin: CGPoint, resizeOrigin: CGPoint) {
-        let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let unionFrame = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
         let gap: CGFloat = 6
         let pairSpacing: CGFloat = 6
         let totalPairWidth = handleSize.width * 2 + pairSpacing
 
         // Prefer directly above the top-right corner outside the box: [Reposition] [Resize]
         let aboveY = boxFrame.maxY + gap
-        if aboveY + handleSize.height <= screenFrame.maxY {
-            let rightEdge = min(boxFrame.maxX + gap + handleSize.width, screenFrame.maxX)
-            let startX = max(screenFrame.minX, rightEdge - totalPairWidth)
+        if aboveY + handleSize.height <= unionFrame.maxY {
+            let rightEdge = min(boxFrame.maxX + gap + handleSize.width, unionFrame.maxX)
+            let startX = max(unionFrame.minX, rightEdge - totalPairWidth)
             return (
                 moveOrigin: CGPoint(x: startX, y: aboveY),
                 resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: aboveY)
             )
         }
 
-        // If box touches top edge of screen, stack vertically immediately to the right of the top-right corner
+        // If box touches top edge of union displays, stack vertically immediately to the right
         let rightX = boxFrame.maxX + gap
-        if rightX + handleSize.width <= screenFrame.maxX {
-            let topY = min(screenFrame.maxY - handleSize.height, boxFrame.maxY - handleSize.height)
-            let lowerY = max(screenFrame.minY, topY - handleSize.height - pairSpacing)
+        if rightX + handleSize.width <= unionFrame.maxX {
+            let topY = min(unionFrame.maxY - handleSize.height, boxFrame.maxY - handleSize.height)
+            let lowerY = max(unionFrame.minY, topY - handleSize.height - pairSpacing)
             return (
                 moveOrigin: CGPoint(x: rightX, y: topY),
                 resizeOrigin: CGPoint(x: rightX, y: lowerY)
             )
         }
 
-        // Fallback: side-by-side cleanly clamped to visible screen top-right
-        let startX = max(screenFrame.minX, screenFrame.maxX - totalPairWidth)
-        let clampedY = max(screenFrame.minY, screenFrame.maxY - handleSize.height)
+        // Fallback: side-by-side cleanly clamped to union bounds top-right
+        let startX = max(unionFrame.minX, unionFrame.maxX - totalPairWidth)
+        let clampedY = max(unionFrame.minY, unionFrame.maxY - handleSize.height)
         return (
             moveOrigin: CGPoint(x: startX, y: clampedY),
             resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: clampedY)
@@ -279,7 +292,7 @@ public final class RecordingRegionBorderOverlayController {
     public func show(globalAppKitRect: CGRect, onStopRecording: @escaping @MainActor () -> Void) {
         hide()
         let insetFrame = globalAppKitRect.insetBy(dx: -3, dy: -3)
-        let borderPanel = NSPanel(
+        let borderPanel = MultiDisplayOverlayPanel(
             contentRect: insetFrame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,

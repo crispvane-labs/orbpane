@@ -91,4 +91,22 @@ final class Feature2CaptureTests: XCTestCase {
         XCTAssertEqual(back.width, 0.5, accuracy: 0.01)
         XCTAssertEqual(back.height, 0.5, accuracy: 0.01)
     }
+
+    func testMultiDisplayRegionMathUnionAndTwoDisplaySlices() {
+        let left = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let right = CGRect(x: 1512, y: 0, width: 2560, height: 1440)
+        let union = MultiDisplayRegionMath.unionFrame(of: [left, right])
+        XCTAssertEqual(union, CGRect(x: 0, y: 0, width: 4072, height: 1440))
+
+        // Region spanning 512 pt on left display + 1000 pt on right display = 1512 pt wide
+        let spanning = CGRect(x: 1000, y: 100, width: 1512, height: 600)
+        let slices = MultiDisplayRegionMath.intersectingSlices(globalRegion: spanning, displayFrames: [left, right])
+        XCTAssertEqual(slices.count, 2)
+        XCTAssertEqual(slices[0].displayIndex, 0)
+        XCTAssertEqual(slices[0].intersectionGlobalRect.width, 512, accuracy: 0.5)
+        XCTAssertEqual(slices[0].canvasNormalizedRect.origin.x, 0.0, accuracy: 0.001)
+        XCTAssertEqual(slices[1].displayIndex, 1)
+        XCTAssertEqual(slices[1].intersectionGlobalRect.width, 1000, accuracy: 0.5)
+        XCTAssertEqual(slices[1].canvasNormalizedRect.origin.x, 512.0 / 1512.0, accuracy: 0.001)
+    }
 }

@@ -24,6 +24,10 @@ private struct UncheckedSampleBuffer: @unchecked Sendable {
     let value: CMSampleBuffer
 }
 
+private struct UncheckedPixelBuffer: @unchecked Sendable {
+    let value: CVPixelBuffer
+}
+
 public final class MP4RecordingWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.crispvanelabs.orbpane.mp4writer", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let finalOutputURL: URL
@@ -252,6 +256,34 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         stillContentTimer?.cancel()
         stillContentTimer = nil
         lastSourcePixelBuffer = nil
+    }
+
+    /// Appends a pre-stitched multi-display CVPixelBuffer directly into the MP4 writer.
+    public func appendVideoPixelBuffer(_ pixelBuffer: CVPixelBuffer, at pts: CMTime, state: CompositorFrameState) {
+        guard pts.isNumeric else { return }
+        let box = UncheckedPixelBuffer(value: pixelBuffer)
+        let arrival = Self.hostSeconds()
+        queue.async { [weak self] in
+            guard let self, self.canWrite() else { return }
+
+            if !self.sessionStarted {
+                self.sessionStartPTS = pts
+                self.writer.startSession(atSourceTime: pts)
+                self.sessionStarted = true
+                self.startStillContentTimer()
+            }
+
+            self.lastRealPTS = pts
+            self.lastSourcePixelBuffer = box.value
+            self.pacer.noteRealFrame(pts: CMTimeGetSeconds(pts), arrival: arrival)
+
+            guard self.pacer.canAppend(pts: CMTimeGetSeconds(pts)),
+                  self.videoInput.isReadyForMoreMediaData else { return }
+
+            if self.pixelBufferAdaptor.pixelBufferPool != nil {
+                self.appendComposited(box.value, at: pts, state: state)
+            }
+        }
     }
 
     /// Seeds the first video frame immediately when a pre-warmed stream opens its recording gate

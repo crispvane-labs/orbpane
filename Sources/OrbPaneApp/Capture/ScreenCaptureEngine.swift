@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import ScreenCaptureKit
 import CoreMedia
+import CoreImage
+import CoreVideo
 import OrbPaneCore
 
 public struct CapturableDisplayInfo: Identifiable, Hashable, Sendable {
@@ -164,9 +166,109 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     }
 }
 
+/// Thread-safe multi-display frame stitcher that composites live ScreenCaptureKit slices from
+/// 2 or more connected displays into a single unified BGRA `CVPixelBuffer` matching `captureGlobalRect`.
+private final class MultiDisplayFrameStitcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private let canvasSize: CGSize
+    private let slices: [MultiDisplayRegionSlice]
+    private var latestBuffers: [Int: CVPixelBuffer] = [:]
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var pool: CVPixelBufferPool?
+
+    init(canvasSize: CGSize, slices: [MultiDisplayRegionSlice]) {
+        self.canvasSize = canvasSize
+        self.slices = slices
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: max(2, Int(canvasSize.width)),
+            kCVPixelBufferHeightKey as String: max(2, Int(canvasSize.height)),
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        var createdPool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attrs as CFDictionary, &createdPool)
+        self.pool = createdPool
+    }
+
+    func updateSlice(_ sliceIndex: Int, pixelBuffer: CVPixelBuffer) {
+        lock.lock()
+        latestBuffers[sliceIndex] = pixelBuffer
+        lock.unlock()
+    }
+
+    func stitchFrame() -> CVPixelBuffer? {
+        guard let pool else { return nil }
+        lock.lock()
+        let snapshot = latestBuffers
+        lock.unlock()
+        guard !snapshot.isEmpty else { return nil }
+
+        var outputBuffer: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &outputBuffer) == kCVReturnSuccess,
+              let destination = outputBuffer else {
+            return nil
+        }
+
+        let bounds = CGRect(origin: .zero, size: canvasSize)
+        var composed = CIImage(color: CIColor.black).cropped(to: bounds)
+
+        for (i, slice) in slices.enumerated() {
+            guard let buf = snapshot[i] else { continue }
+            let src = CIImage(cvPixelBuffer: buf)
+            let srcW = max(src.extent.width, 1)
+            let srcH = max(src.extent.height, 1)
+            let destRect = CGRect(
+                x: slice.canvasNormalizedRect.origin.x * canvasSize.width,
+                y: slice.canvasNormalizedRect.origin.y * canvasSize.height,
+                width: slice.canvasNormalizedRect.width * canvasSize.width,
+                height: slice.canvasNormalizedRect.height * canvasSize.height
+            )
+            let scaleX = destRect.width / srcW
+            let scaleY = destRect.height / srcH
+            let placed = src
+                .transformed(by: CGAffineTransform(translationX: -src.extent.origin.x, y: -src.extent.origin.y))
+                .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+                .transformed(by: CGAffineTransform(translationX: destRect.origin.x, y: destRect.origin.y))
+            composed = placed.composited(over: composed).cropped(to: bounds)
+        }
+
+        ciContext.render(composed, to: destination, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return destination
+    }
+}
+
+/// Auxiliary ScreenCaptureKit output bridge for secondary displays in a multi-display Custom Region.
+private final class MultiDisplayAuxiliaryBridge: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let sliceIndex: Int
+    private let stitcher: MultiDisplayFrameStitcher
+    private let onError: @Sendable (Error) -> Void
+
+    init(sliceIndex: Int, stitcher: MultiDisplayFrameStitcher, onError: @escaping @Sendable (Error) -> Void) {
+        self.sliceIndex = sliceIndex
+        self.stitcher = stitcher
+        self.onError = onError
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              CMSampleBufferIsValid(sampleBuffer),
+              CMSampleBufferDataIsReady(sampleBuffer),
+              let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return
+        }
+        stitcher.updateSlice(sliceIndex, pixelBuffer: pb)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onError(error)
+    }
+}
+
 private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let writer: MP4RecordingWriter
     private let stateBox: LiveCompositorStateBox
+    private let stitcher: MultiDisplayFrameStitcher?
     private let onError: @Sendable (Error) -> Void
     private let gateLock = NSLock()
     private var gateOpen: Bool
@@ -176,11 +278,13 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
         writer: MP4RecordingWriter,
         stateBox: LiveCompositorStateBox,
         initiallyOpen: Bool = true,
+        stitcher: MultiDisplayFrameStitcher? = nil,
         onError: @escaping @Sendable (Error) -> Void
     ) {
         self.writer = writer
         self.stateBox = stateBox
         self.gateOpen = initiallyOpen
+        self.stitcher = stitcher
         self.onError = onError
     }
 
@@ -202,12 +306,23 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
         latestWarmVideoBuffer = nil
         gateLock.unlock()
 
-        if let warmBuffer {
+        if let stitcher, let stitched = stitcher.stitchFrame() {
+            let nowPTS = CMClockGetTime(CMClockGetHostTimeClock())
+            writer.appendVideoPixelBuffer(stitched, at: nowPTS, state: stateBox.snapshot())
+        } else if let warmBuffer {
             writer.seedWarmFrameIfNeeded(warmBuffer, state: stateBox.snapshot())
         }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .screen,
+           let stitcher,
+           CMSampleBufferIsValid(sampleBuffer),
+           CMSampleBufferDataIsReady(sampleBuffer),
+           let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            stitcher.updateSlice(0, pixelBuffer: pb)
+        }
+
         gateLock.lock()
         let isOpen = gateOpen
         if !isOpen {
@@ -224,7 +339,12 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
 
         switch type {
         case .screen:
-            writer.appendVideo(sampleBuffer, state: stateBox.snapshot())
+            if let stitcher, let stitched = stitcher.stitchFrame() {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                writer.appendVideoPixelBuffer(stitched, at: pts, state: stateBox.snapshot())
+            } else {
+                writer.appendVideo(sampleBuffer, state: stateBox.snapshot())
+            }
         case .audio:
             writer.appendSystemAudio(sampleBuffer)
         case .microphone:
@@ -282,10 +402,13 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var rawDisplays: [SCDisplay] = []
     private var rawWindows: [SCWindow] = []
     private var activeStream: SCStream?
+    private var activeAdditionalStreams: [SCStream] = []
+    private var activeAdditionalBridges: [MultiDisplayAuxiliaryBridge] = []
     private var activeBridge: StreamOutputBridge?
     private var activeWriter: MP4RecordingWriter?
     private var activeStateBox: LiveCompositorStateBox?
     private var activeRecordingSettings: AppSettings?
+    private var selectedCustomRegionGlobalRect: CGRect?
     private var didShowTemporaryCustomRegionPiP: Bool = false
     private var activeScopedFolderURL: URL?
     private var activeFilterDisplay: SCDisplay?
@@ -543,10 +666,11 @@ public final class ScreenCaptureEngine: ObservableObject {
             initialNormalized: settingsStore.settings.customRegion,
             pipEngine: pipEngine,
             settingsStore: settingsStore,
-            onStartRecording: { [weak self] normalized, confirmedDisplayID in
+            onStartRecording: { [weak self] normalized, confirmedDisplayID, globalFrame in
                 guard let self else { return }
                 settingsStore.settings.customRegion = normalized
                 settingsStore.settings.captureMode = .customRegion
+                self.selectedCustomRegionGlobalRect = globalFrame
                 if let confirmedDisplayID {
                     self.selectedDisplayID = confirmedDisplayID
                 }
@@ -691,6 +815,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         do {
             let filter: SCContentFilter
             var filterDisplay: SCDisplay?
+            var multiDisplaySlices: [MultiDisplayRegionSlice] = []
             let streamConfig = SCStreamConfiguration()
             streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(exportConfig.frameRate))
             streamConfig.queueDepth = 6 // One more than before: the writer holds the last frame for still content
@@ -733,61 +858,118 @@ public final class ScreenCaptureEngine: ObservableObject {
                     captureGlobalRect = appKitFrame(forQuartzRect: window.frame)
 
                 case .customRegion:
-                    guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
-                        throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
+                    let allDisplayFrames = rawDisplays.map { appKitFrame(for: $0) }
+                    let candidateSlices: [MultiDisplayRegionSlice]
+                    if let globalRect = selectedCustomRegionGlobalRect {
+                        candidateSlices = MultiDisplayRegionMath.intersectingSlices(
+                            globalRegion: globalRect,
+                            displayFrames: allDisplayFrames
+                        )
+                    } else {
+                        candidateSlices = []
                     }
-                    let displayFrame = appKitFrame(for: display)
-                    let sourceRect = CaptureRegionMath.sourceRect(
-                        from: settings.customRegion,
-                        displaySize: displayFrame.size
-                    )
-                    streamConfig.sourceRect = sourceRect
-                    // Convert display-local top-left sourceRect back to AppKit global bottom-left rect
-                    let appKitY = displayFrame.origin.y + (displayFrame.height - sourceRect.origin.y - sourceRect.height)
-                    captureGlobalRect = CGRect(
-                        x: displayFrame.origin.x + sourceRect.origin.x,
-                        y: appKitY,
-                        width: sourceRect.width,
-                        height: sourceRect.height
-                    )
-                    // Show dotted boundary box + outside top-right Stop Recording button during live recording
-                    recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect) { [weak self] in
-                        Task { @MainActor [weak self] in
-                            await self?.stopRecording()
-                        }
-                    }
-                    // Also show live PiP bubble inside the custom region if enabled (excluded from SCStream so .mp4 has 1 clean PiP)
-                    if settings.pipEnabled {
-                        if !pipEngine.isRunning {
-                            pipEngine.syncConfig(from: settings)
-                            await pipEngine.start()
-                        }
-                        if !pipWindowController.isVisible {
-                            let bubbleStore = settingsStore ?? AppSettingsStore()
-                            pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
-                                self?.activeStateBox?.updatePiP(
-                                    enabled: settings.pipEnabled,
-                                    normalizedRect: updatedNorm,
-                                    isCustomPositioned: true
-                                )
+
+                    if candidateSlices.count >= 2, let globalRect = selectedCustomRegionGlobalRect {
+                        // Multi-display Custom Region spanning 2+ connected live displays!
+                        multiDisplaySlices = candidateSlices
+                        captureGlobalRect = globalRect
+                        let primarySlice = candidateSlices[0]
+                        let primaryDisplay = rawDisplays[primarySlice.displayIndex]
+                        streamConfig.sourceRect = primarySlice.sourceLocalTopLeftRect
+
+                        recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect) { [weak self] in
+                            Task { @MainActor [weak self] in
+                                await self?.stopRecording()
                             }
-                            didShowTemporaryCustomRegionPiP = true
                         }
-                        let norm = NormalizedPiPRect(
-                            x: settings.pipNormalizedX,
-                            y: settings.pipNormalizedY,
-                            width: settings.pipNormalizedWidth,
-                            height: settings.pipNormalizedHeight
+                        if settings.pipEnabled {
+                            if !pipEngine.isRunning {
+                                pipEngine.syncConfig(from: settings)
+                                await pipEngine.start()
+                            }
+                            if !pipWindowController.isVisible {
+                                let bubbleStore = settingsStore ?? AppSettingsStore()
+                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
+                                    self?.activeStateBox?.updatePiP(
+                                        enabled: settings.pipEnabled,
+                                        normalizedRect: updatedNorm,
+                                        isCustomPositioned: true
+                                    )
+                                }
+                                didShowTemporaryCustomRegionPiP = true
+                            }
+                            let norm = NormalizedPiPRect(
+                                x: settings.pipNormalizedX,
+                                y: settings.pipNormalizedY,
+                                width: settings.pipNormalizedWidth,
+                                height: settings.pipNormalizedHeight
+                            )
+                            pipWindowController.positionInsideGlobalRect(
+                                captureGlobalRect,
+                                normalized: norm,
+                                isCustomPositioned: settings.pipIsCustomPositioned
+                            )
+                        }
+                        keystrokeOverlay.pinForCapture()
+                        filter = try await makeDisplayFilter(for: primaryDisplay)
+                        filterDisplay = primaryDisplay
+                    } else {
+                        guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
+                            throw RecordingWriterError.failedToStartWriting("No display selected for Custom Region.")
+                        }
+                        let displayFrame = appKitFrame(for: display)
+                        let sourceRect = CaptureRegionMath.sourceRect(
+                            from: settings.customRegion,
+                            displaySize: displayFrame.size
                         )
-                        pipWindowController.positionInsideGlobalRect(
-                            captureGlobalRect,
-                            normalized: norm,
-                            isCustomPositioned: settings.pipIsCustomPositioned
+                        streamConfig.sourceRect = sourceRect
+                        // Convert display-local top-left sourceRect back to AppKit global bottom-left rect
+                        let appKitY = displayFrame.origin.y + (displayFrame.height - sourceRect.origin.y - sourceRect.height)
+                        captureGlobalRect = CGRect(
+                            x: displayFrame.origin.x + sourceRect.origin.x,
+                            y: appKitY,
+                            width: sourceRect.width,
+                            height: sourceRect.height
                         )
+                        // Show dotted boundary box + outside top-right Stop Recording button during live recording
+                        recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect) { [weak self] in
+                            Task { @MainActor [weak self] in
+                                await self?.stopRecording()
+                            }
+                        }
+                        // Also show live PiP bubble inside the custom region if enabled (excluded from SCStream so .mp4 has 1 clean PiP)
+                        if settings.pipEnabled {
+                            if !pipEngine.isRunning {
+                                pipEngine.syncConfig(from: settings)
+                                await pipEngine.start()
+                            }
+                            if !pipWindowController.isVisible {
+                                let bubbleStore = settingsStore ?? AppSettingsStore()
+                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
+                                    self?.activeStateBox?.updatePiP(
+                                        enabled: settings.pipEnabled,
+                                        normalizedRect: updatedNorm,
+                                        isCustomPositioned: true
+                                    )
+                                }
+                                didShowTemporaryCustomRegionPiP = true
+                            }
+                            let norm = NormalizedPiPRect(
+                                x: settings.pipNormalizedX,
+                                y: settings.pipNormalizedY,
+                                width: settings.pipNormalizedWidth,
+                                height: settings.pipNormalizedHeight
+                            )
+                            pipWindowController.positionInsideGlobalRect(
+                                captureGlobalRect,
+                                normalized: norm,
+                                isCustomPositioned: settings.pipIsCustomPositioned
+                            )
+                        }
+                        keystrokeOverlay.pinForCapture()
+                        filter = try await makeDisplayFilter(for: display)
+                        filterDisplay = display
                     }
-                    keystrokeOverlay.pinForCapture()
-                    filter = try await makeDisplayFilter(for: display)
-                    filterDisplay = display
                 }
             }
 
@@ -797,8 +979,22 @@ public final class ScreenCaptureEngine: ObservableObject {
                 sourceSize: captureGlobalRect.size,
                 into: CGSize(width: exportConfig.resolution.width, height: exportConfig.resolution.height)
             )
-            streamConfig.width = streamSize.width
-            streamConfig.height = streamSize.height
+            let multiStitcher: MultiDisplayFrameStitcher?
+            if multiDisplaySlices.count >= 2 {
+                let primarySlice = multiDisplaySlices[0]
+                let sliceW = max(64, Int((Double(streamSize.width) * primarySlice.canvasNormalizedRect.width).rounded()) & ~1)
+                let sliceH = max(64, Int((Double(streamSize.height) * primarySlice.canvasNormalizedRect.height).rounded()) & ~1)
+                streamConfig.width = sliceW
+                streamConfig.height = sliceH
+                multiStitcher = MultiDisplayFrameStitcher(
+                    canvasSize: CGSize(width: streamSize.width, height: streamSize.height),
+                    slices: multiDisplaySlices
+                )
+            } else {
+                streamConfig.width = streamSize.width
+                streamConfig.height = streamSize.height
+                multiStitcher = nil
+            }
 
             if settings.pipEnabled && !pipEngine.isRunning {
                 pipEngine.syncConfig(from: settings)
@@ -849,7 +1045,8 @@ public final class ScreenCaptureEngine: ObservableObject {
             let bridge = StreamOutputBridge(
                 writer: writer,
                 stateBox: stateBox,
-                initiallyOpen: countdownDelay <= 0
+                initiallyOpen: countdownDelay <= 0,
+                stitcher: multiStitcher
             ) { streamError in
                 onInterruption(streamError.localizedDescription)
             }
@@ -863,6 +1060,36 @@ public final class ScreenCaptureEngine: ObservableObject {
                 try stream.addStreamOutput(bridge, type: .microphone, sampleHandlerQueue: audioQueue)
             }
 
+            // Start auxiliary display streams when Custom Region spans 2+ connected live displays
+            var auxStreams: [SCStream] = []
+            var auxBridges: [MultiDisplayAuxiliaryBridge] = []
+            if let stitcher = multiStitcher, multiDisplaySlices.count >= 2 {
+                for sliceIdx in 1..<multiDisplaySlices.count {
+                    let slice = multiDisplaySlices[sliceIdx]
+                    let auxDisplay = rawDisplays[slice.displayIndex]
+                    let auxFilter = try await makeDisplayFilter(for: auxDisplay)
+                    let auxConfig = SCStreamConfiguration()
+                    auxConfig.minimumFrameInterval = streamConfig.minimumFrameInterval
+                    auxConfig.queueDepth = 4
+                    auxConfig.scalesToFit = true
+                    auxConfig.showsCursor = !settings.virtualPointerEnabled
+                    auxConfig.capturesAudio = false
+                    auxConfig.captureMicrophone = false
+                    auxConfig.sourceRect = slice.sourceLocalTopLeftRect
+                    auxConfig.width = max(64, Int((Double(streamSize.width) * slice.canvasNormalizedRect.width).rounded()) & ~1)
+                    auxConfig.height = max(64, Int((Double(streamSize.height) * slice.canvasNormalizedRect.height).rounded()) & ~1)
+
+                    let auxBridge = MultiDisplayAuxiliaryBridge(sliceIndex: sliceIdx, stitcher: stitcher) { err in
+                        onInterruption(err.localizedDescription)
+                    }
+                    let auxStream = SCStream(filter: auxFilter, configuration: auxConfig, delegate: auxBridge)
+                    try auxStream.addStreamOutput(auxBridge, type: .screen, sampleHandlerQueue: videoQueue)
+                    try await auxStream.startCapture()
+                    auxStreams.append(auxStream)
+                    auxBridges.append(auxBridge)
+                }
+            }
+
             // Start SCStream + microphone capture immediately so hardware warms up during the countdown!
             try await stream.startCapture()
 
@@ -872,6 +1099,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                         self.countdownOverlay.hide()
                         self.countdownSecondsRemaining = nil
                         try? await stream.stopCapture()
+                        for aux in auxStreams { try? await aux.stopCapture() }
                         writer.cancel()
                         activeSessionID = nil
                         recordingRegionBorderOverlay.hide()
@@ -899,6 +1127,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 if Task.isCancelled || startupInterruption != nil {
                     try? await stream.stopCapture()
+                    for aux in auxStreams { try? await aux.stopCapture() }
                     writer.cancel()
                     activeSessionID = nil
                     recordingRegionBorderOverlay.hide()
@@ -917,6 +1146,8 @@ public final class ScreenCaptureEngine: ObservableObject {
             self.activeRecordingSettings = settings
             self.activeBridge = bridge
             self.activeStream = stream
+            self.activeAdditionalStreams = auxStreams
+            self.activeAdditionalBridges = auxBridges
             self.activeFilterDisplay = filterDisplay
             self.isRecordingStudioCanvas = overrideWindowID != nil
             self.keystrokeHUDEnabled = settings.keystrokeHUDEnabled
@@ -961,9 +1192,13 @@ public final class ScreenCaptureEngine: ObservableObject {
         // touch the state of a recording that starts later.
         let writer = activeWriter
         let bridge = activeBridge
+        let auxStreams = activeAdditionalStreams
+        let auxBridges = activeAdditionalBridges
         let capturedSettings = activeRecordingSettings
         let scopedFolder = activeScopedFolderURL
         activeStream = nil
+        activeAdditionalStreams = []
+        activeAdditionalBridges = []
         activeWriter = nil
         activeBridge = nil
         activeStateBox = nil
@@ -989,7 +1224,9 @@ public final class ScreenCaptureEngine: ObservableObject {
         statusMessage = "Finalizing YouTube MP4…"
 
         try? await stream.stopCapture()
+        for aux in auxStreams { try? await aux.stopCapture() }
         withExtendedLifetime(bridge) {}
+        withExtendedLifetime(auxBridges) {}
 
         var savedURL: URL?
         if let writer {
