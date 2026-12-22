@@ -73,7 +73,9 @@ public final class RegionSelectionOverlayController {
                     .map { CGDirectDisplayID($0.uint32Value) }
                 let localRect = CaptureRegionMath.appKitToDisplayLocalRect(overlayPanel.frame, displayFrame: targetDisplayFrame)
                 let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
-                self?.dismissAndRestoreWindows()
+                // Keep OrbPane's home window hidden during the Custom Region recording;
+                // ScreenCaptureEngine.stopRecording() restores it once recording stops.
+                self?.dismiss()
                 onStartRecording(normalized, targetDisplayID)
             },
             onCancel: { [weak self] in
@@ -92,8 +94,7 @@ public final class RegionSelectionOverlayController {
         panel = nil
     }
 
-    private func dismissAndRestoreWindows() {
-        dismiss()
+    public func restoreHiddenWindows() {
         let toRestore = hiddenWindows
         hiddenWindows = []
         for win in toRestore {
@@ -102,6 +103,11 @@ public final class RegionSelectionOverlayController {
         if !toRestore.isEmpty {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    private func dismissAndRestoreWindows() {
+        dismiss()
+        restoreHiddenWindows()
     }
 }
 

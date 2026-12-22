@@ -87,6 +87,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         newPanel.minSize = NSSize(width: 120, height: 120)
         newPanel.maxSize = NSSize(width: 600, height: 600)
         newPanel.aspectRatio = NSSize(width: 1, height: 1)
+        newPanel.sharingType = .none
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.delegate = self
 

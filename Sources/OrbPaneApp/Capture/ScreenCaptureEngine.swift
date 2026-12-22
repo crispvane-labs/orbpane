@@ -878,6 +878,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                         keystrokeOverlay.unpinAfterCapture()
                         hideTemporaryCustomRegionPiP()
                         releaseScopedFolder()
+                        regionOverlay.restoreHiddenWindows()
                         if let msg = startupInterruption {
                             self.errorMessage = msg
                             self.statusMessage = "Recording interrupted during countdown"
@@ -904,6 +905,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                     keystrokeOverlay.unpinAfterCapture()
                     hideTemporaryCustomRegionPiP()
                     releaseScopedFolder()
+                    regionOverlay.restoreHiddenWindows()
                     return
                 }
                 // Countdown just hit 0 — microphone & video are already 100% warmed up; open the gate now!
@@ -945,6 +947,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             keystrokeOverlay.unpinAfterCapture()
             hideTemporaryCustomRegionPiP()
             releaseScopedFolder()
+            regionOverlay.restoreHiddenWindows()
             errorMessage = error.localizedDescription
             statusMessage = "Could not start recording"
         }
@@ -1003,6 +1006,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             }
         }
         isFinalizing = false
+        regionOverlay.restoreHiddenWindows()
 
         if runCaptions, let savedURL,
            let current = settingsStore?.settings ?? capturedSettings, current.captionsEnabled {
