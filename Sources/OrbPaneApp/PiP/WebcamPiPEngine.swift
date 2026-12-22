@@ -190,10 +190,12 @@ public final class WebcamPiPEngine: ObservableObject {
     @Published public private(set) var previewImage: CGImage?
     @Published public private(set) var cameraErrorMessage: String?
 
-    private let sessionQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.camera", qos: .userInitiated)
+    private let sessionQueue = DispatchQueue(label: "com.crispvanelabs.orbpane.camera", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let frameStore: PiPFrameStore
     private var captureSession: AVCaptureSession?
     private var delegate: CameraFrameDelegate?
+    private var isStarting = false
+    private var stopRequestedWhileStarting = false
 
     public init(initialSettings: AppSettings = AppSettings()) {
         self.frameStore = PiPFrameStore(
@@ -220,7 +222,16 @@ public final class WebcamPiPEngine: ObservableObject {
     }
 
     public func start() async {
+        if isStarting {
+            stopRequestedWhileStarting = false
+            return
+        }
         guard !isRunning else { return }
+        // The permission prompt suspends this method. Without the flag, a second caller would create a
+        // second capture session, and the first could never be stopped (camera light stays on).
+        isStarting = true
+        stopRequestedWhileStarting = false
+        defer { isStarting = false }
         cameraErrorMessage = nil
 
         let status = AVCaptureDevice.authorizationStatus(for: .video)
@@ -235,6 +246,8 @@ public final class WebcamPiPEngine: ObservableObject {
             return
         }
 
+        guard !stopRequestedWhileStarting else { return }
+
         guard let device = AVCaptureDevice.default(for: .video) else {
             cameraErrorMessage = "No webcam detected on this Mac."
             return
@@ -242,6 +255,12 @@ public final class WebcamPiPEngine: ObservableObject {
 
         let session = AVCaptureSession()
         session.beginConfiguration()
+        var didCommit = false
+        defer {
+            if !didCommit {
+                session.commitConfiguration()
+            }
+        }
         session.sessionPreset = .vga640x480
 
         do {
@@ -264,7 +283,8 @@ public final class WebcamPiPEngine: ObservableObject {
 
         let camDelegate = CameraFrameDelegate(frameStore: frameStore) { [weak self] cgImg in
             Task { @MainActor [weak self] in
-                self?.previewImage = cgImg
+                guard let self, self.isRunning else { return }
+                self.previewImage = cgImg
             }
         }
         output.setSampleBufferDelegate(camDelegate, queue: sessionQueue)
@@ -274,6 +294,7 @@ public final class WebcamPiPEngine: ObservableObject {
             return
         }
         session.addOutput(output)
+        didCommit = true
         session.commitConfiguration()
 
         self.delegate = camDelegate
@@ -287,6 +308,7 @@ public final class WebcamPiPEngine: ObservableObject {
     }
 
     public func stop() {
+        if isStarting { stopRequestedWhileStarting = true }
         guard isRunning || captureSession != nil else { return }
         let sessionBox = captureSession.map(UncheckedCaptureSessionBox.init)
         captureSession = nil
@@ -294,8 +316,9 @@ public final class WebcamPiPEngine: ObservableObject {
         isRunning = false
         previewImage = nil
         frameStore.storeCIImage(nil)
-        sessionQueue.async {
+        sessionQueue.async { [frameStore] in
             sessionBox?.session.stopRunning()
+            frameStore.storeCIImage(nil) // A frame already in flight may have been stored after stop()
         }
     }
 }

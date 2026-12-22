@@ -9,6 +9,8 @@ public final class RegionSelectionOverlayController {
 
     public init() {}
 
+    public var isPresented: Bool { panel != nil }
+
     public func present(
         initialNormalized: NormalizedRegionRect,
         pipEngine: WebcamPiPEngine,

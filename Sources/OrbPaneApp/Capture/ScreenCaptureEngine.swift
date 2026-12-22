@@ -41,6 +41,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var pipEnabled: Bool
     private var pipNormalizedRect: NormalizedPiPRect
     private var pipIsCustomPositioned: Bool
+    /// True while recording Studio Canvas, whose window already shows its own bubble.
+    private let pipSuppressed: Bool
     private let pipImageProvider: @Sendable () -> CIImage?
 
     init(
@@ -53,6 +55,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
         pipIsCustomPositioned: Bool,
+        pipSuppressed: Bool,
         pipImageProvider: @escaping @Sendable () -> CIImage?
     ) {
         self.virtualPointerEnabled = virtualPointerEnabled
@@ -61,7 +64,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
         self.captureGlobalRect = captureGlobalRect
-        self.pipEnabled = pipEnabled
+        self.pipSuppressed = pipSuppressed
+        self.pipEnabled = pipEnabled && !pipSuppressed
         self.pipNormalizedRect = pipNormalizedRect
         self.pipIsCustomPositioned = pipIsCustomPositioned
         self.pipImageProvider = pipImageProvider
@@ -100,7 +104,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
 
     func updatePiP(enabled: Bool, normalizedRect: NormalizedPiPRect, isCustomPositioned: Bool) {
         lock.lock()
-        pipEnabled = enabled
+        pipEnabled = enabled && !pipSuppressed
         pipNormalizedRect = normalizedRect
         pipIsCustomPositioned = isCustomPositioned
         lock.unlock()
@@ -213,6 +217,12 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
     @Published public private(set) var isPiPBubbleVisible: Bool = false
     public var isStudioCanvasOpen: Bool = false
+    /// The app's live settings. Consent and caption keys are read from here when they are needed, never
+    /// from the snapshot taken when the recording started.
+    public weak var settingsStore: AppSettingsStore?
+    public private(set) var isRecordingStudioCanvas: Bool = false
+    private var isStartingRecording: Bool = false
+    private var isFinalizing: Bool = false
 
     public let pipEngine = WebcamPiPEngine()
     private let pipWindowController = PiPBubbleWindowController()
@@ -236,6 +246,11 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeRecordingSettings: AppSettings?
     private var didShowTemporaryCustomRegionPiP: Bool = false
     private var activeScopedFolderURL: URL?
+    private var activeFilterDisplay: SCDisplay?
+    private var activeSessionID: UUID?
+    private var startupInterruption: String?
+    private var recordingStartedAt: Date?
+    private var recordingActivity: (any NSObjectProtocol)?
     private var elapsedTimer: Timer?
     private var pointerPollTimer: Timer?
     private var countdownTask: Task<Void, Never>?
@@ -313,6 +328,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             )
         }
         isPiPBubbleVisible = pipWindowController.isVisible
+        await refreshDisplayFilterIfRecording()
     }
 
     /// Hides the floating external PiP window without stopping the camera engine
@@ -346,8 +362,8 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
         if settings.captureMode == .appWindow || settings.captureMode == .fullScreen {
             await showPiPBubble(settingsStore: settingsStore)
-        } else {
-            hideFloatingPiPWindowOnly()
+        } else if !isRecording && !isStartingRecording && !regionOverlay.isPresented {
+            hidePiPBubble() // No bubble is visible in this mode, so the camera must not stay on
         }
     }
 
@@ -495,7 +511,9 @@ public final class ScreenCaptureEngine: ObservableObject {
                 }
             },
             onCancel: { [weak self] in
-                self?.statusMessage = "Custom region unchanged"
+                guard let self else { return }
+                self.statusMessage = "Custom region unchanged"
+                Task { @MainActor in await self.syncPiPVisibility(settingsStore: settingsStore) }
             }
         )
     }
@@ -515,7 +533,11 @@ public final class ScreenCaptureEngine: ObservableObject {
         overrideWindowID: CGWindowID?,
         suppressCompositorPiP: Bool
     ) async {
-        guard !isRecording, countdownSecondsRemaining == nil else { return }
+        guard !isRecording, !isStartingRecording, countdownTask == nil else { return }
+        guard !isFinalizing else {
+            statusMessage = "Still saving the previous recording — try again in a moment"
+            return
+        }
         let delay = settings.effectiveRecordingCountdownSeconds
         let targetScreen: NSScreen? = {
             if let dispID = selectedDisplayID {
@@ -536,6 +558,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
 
         if delay > 0 {
+            countdownSecondsRemaining = delay
             let task = Task { @MainActor [weak self] in
                 guard let self else { return }
                 for remaining in stride(from: delay, through: 1, by: -1) {
@@ -574,7 +597,12 @@ public final class ScreenCaptureEngine: ObservableObject {
         overrideWindowID: CGWindowID?,
         suppressCompositorPiP: Bool
     ) async {
-        guard !isRecording else { return }
+        // Everything below suspends several times. The flag stops a second click or shortcut from
+        // starting a second stream whose references would overwrite the first.
+        guard !isRecording, !isStartingRecording, !isFinalizing else { return }
+        isStartingRecording = true
+        startupInterruption = nil
+        defer { isStartingRecording = false }
         errorMessage = nil
 
         if rawDisplays.isEmpty {
@@ -609,13 +637,18 @@ public final class ScreenCaptureEngine: ObservableObject {
         let filename = YouTubeExportConfiguration.defaultFilename(resolution: settings.youtubeResolution)
         let outputURL = destinationFolder.appendingPathComponent(filename)
 
+        let sessionID = UUID()
+        activeSessionID = sessionID
+        var pendingWriter: MP4RecordingWriter?
+
         do {
             let filter: SCContentFilter
+            var filterDisplay: SCDisplay?
             let streamConfig = SCStreamConfiguration()
-            streamConfig.width = exportConfig.resolution.width
-            streamConfig.height = exportConfig.resolution.height
             streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(exportConfig.frameRate))
-            streamConfig.queueDepth = 5
+            streamConfig.queueDepth = 6 // One more than before: the writer holds the last frame for still content
+            streamConfig.scalesToFit = true
+            streamConfig.ignoreShadowsSingleWindow = true
             // Hide OS cursor in captured stream when app-level virtual pointer is active (never touches OS cursor!)
             streamConfig.showsCursor = !settings.virtualPointerEnabled
             streamConfig.capturesAudio = settings.recordSystemAudio
@@ -638,15 +671,11 @@ public final class ScreenCaptureEngine: ObservableObject {
                     guard let display = rawDisplays.first(where: { $0.displayID == selectedDisplayID }) ?? rawDisplays.first else {
                         throw RecordingWriterError.failedToStartWriting("No display selected.")
                     }
-                    // Fetch ALL live windows (including OrbPane's own floating PiP window!) so SCStream excludes
-                    // our floating PiP overlay and FrameCompositor renders exactly ONE clean PiP bubble without chrome.
-                    let latestContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                    let fullScreenExcluded = latestContent.windows.filter { win in
-                        if let pipID = pipWindowController.windowID, win.windowID == pipID { return true }
-                        if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID { return true }
-                        return false
-                    }
-                    filter = SCContentFilter(display: display, excludingWindows: fullScreenExcluded)
+                    // Exclude OrbPane's own floating overlays so FrameCompositor renders exactly one clean
+                    // PiP bubble and one keystroke badge, without window chrome.
+                    keystrokeOverlay.pinForCapture()
+                    filter = try await makeDisplayFilter(for: display)
+                    filterDisplay = display
                     captureGlobalRect = appKitFrame(for: display)
 
                 case .appWindow:
@@ -683,9 +712,8 @@ public final class ScreenCaptureEngine: ObservableObject {
                             await pipEngine.start()
                         }
                         if !pipWindowController.isVisible {
-                            let tempStore = AppSettingsStore()
-                            tempStore.settings = settings
-                            pipWindowController.show(pipEngine: pipEngine, settingsStore: tempStore) { [weak self] updatedNorm in
+                            let bubbleStore = settingsStore ?? AppSettingsStore()
+                            pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
                                 self?.activeStateBox?.updatePiP(
                                     enabled: settings.pipEnabled,
                                     normalizedRect: updatedNorm,
@@ -706,15 +734,20 @@ public final class ScreenCaptureEngine: ObservableObject {
                             isCustomPositioned: settings.pipIsCustomPositioned
                         )
                     }
-                    let refreshedContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                    let customExcluded = refreshedContent.windows.filter { win in
-                        if let pipID = pipWindowController.windowID, win.windowID == pipID { return true }
-                        if let borderID = recordingRegionBorderOverlay.windowID, win.windowID == borderID { return true }
-                        return false
-                    }
-                    filter = SCContentFilter(display: display, excludingWindows: customExcluded)
+                    keystrokeOverlay.pinForCapture()
+                    filter = try await makeDisplayFilter(for: display)
+                    filterDisplay = display
                 }
             }
+
+            // Request the source's own aspect ratio. Asking for 16:9 makes ScreenCaptureKit letterbox a
+            // 16:10 display or a window inside the frame, which shifts the virtual pointer off its target.
+            let streamSize = CaptureRegionMath.streamPixelSize(
+                sourceSize: captureGlobalRect.size,
+                into: CGSize(width: exportConfig.resolution.width, height: exportConfig.resolution.height)
+            )
+            streamConfig.width = streamSize.width
+            streamConfig.height = streamSize.height
 
             if settings.pipEnabled && !pipEngine.isRunning {
                 pipEngine.syncConfig(from: settings)
@@ -735,9 +768,10 @@ public final class ScreenCaptureEngine: ObservableObject {
                 virtualPointerOutlineColorHex: settings.virtualPointerOutlineColorHex,
                 virtualPointerClickRingColorHex: settings.virtualPointerClickRingColorHex,
                 captureGlobalRect: captureGlobalRect,
-                pipEnabled: suppressCompositorPiP ? false : settings.pipEnabled,
+                pipEnabled: settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
                 pipIsCustomPositioned: settings.pipIsCustomPositioned,
+                pipSuppressed: suppressCompositorPiP,
                 pipImageProvider: { engineRef.latestCompositorCIImage() }
             )
             stateBox.updatePointer(
@@ -745,18 +779,24 @@ public final class ScreenCaptureEngine: ObservableObject {
                 isPressed: (NSEvent.pressedMouseButtons & 1) != 0
             )
 
+            let onInterruption: @Sendable (String) -> Void = { [weak self] message in
+                Task { @MainActor [weak self] in
+                    await self?.handleInterruption(message, sessionID: sessionID)
+                }
+            }
+
             let writer = try MP4RecordingWriter(
                 outputURL: outputURL,
                 configuration: exportConfig,
                 includeSystemAudio: settings.recordSystemAudio,
-                includeMicrophone: settings.recordMicrophone
+                includeMicrophone: settings.recordMicrophone,
+                overlayStateProvider: { stateBox.snapshot() },
+                onFailure: onInterruption
             )
+            pendingWriter = writer
 
-            let bridge = StreamOutputBridge(writer: writer, stateBox: stateBox) { [weak self] streamError in
-                Task { @MainActor [weak self] in
-                    self?.errorMessage = "Capture stopped: \(streamError.localizedDescription)"
-                    await self?.stopRecording()
-                }
+            let bridge = StreamOutputBridge(writer: writer, stateBox: stateBox) { streamError in
+                onInterruption(streamError.localizedDescription)
             }
 
             let stream = SCStream(filter: filter, configuration: streamConfig, delegate: bridge)
@@ -775,6 +815,8 @@ public final class ScreenCaptureEngine: ObservableObject {
             self.activeRecordingSettings = settings
             self.activeBridge = bridge
             self.activeStream = stream
+            self.activeFilterDisplay = filterDisplay
+            self.isRecordingStudioCanvas = overrideWindowID != nil
             self.keystrokeHUDEnabled = settings.keystrokeHUDEnabled
             self.keystrokeFadeDuration = settings.keystrokeHUDFadeSeconds
             self.isRecording = true
@@ -784,56 +826,142 @@ public final class ScreenCaptureEngine: ObservableObject {
                 startKeystrokeMonitoring()
             }
             startTimers()
+            // Keep the display awake and timers accurate: during a recording OrbPane is usually in the background.
+            recordingActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled, .latencyCritical],
+                reason: "Recording the screen"
+            )
+            if let message = startupInterruption {
+                Task { @MainActor [weak self] in
+                    await self?.stopRecording(interruption: message)
+                }
+            }
         } catch {
+            activeSessionID = nil
+            pendingWriter?.cancel()
             recordingRegionBorderOverlay.hide()
+            keystrokeOverlay.unpinAfterCapture()
+            hideTemporaryCustomRegionPiP()
             releaseScopedFolder()
             errorMessage = error.localizedDescription
             statusMessage = "Could not start recording"
         }
     }
 
-    public func stopRecording() async {
-        guard isRecording || activeStream != nil else { return }
-        stopTimers()
-        recordingRegionBorderOverlay.hide()
-        if didShowTemporaryCustomRegionPiP {
-            didShowTemporaryCustomRegionPiP = false
-            pipWindowController.hide()
-            isPiPBubbleVisible = false
-        }
-        keystrokeMonitor.stop()
-        keystrokeOverlay.hide()
-        keystrokeHUDState = KeystrokeHUDState()
-        isRecording = false
-        statusMessage = "Finalizing YouTube MP4…"
+    /// Stops and saves the recording. `interruption` explains a stop that the user did not ask for.
+    public func stopRecording(interruption: String? = nil, runCaptions: Bool = true) async {
+        guard isRecording, let stream = activeStream else { return }
 
-        if let stream = activeStream {
-            try? await stream.stopCapture()
-        }
+        // Take ownership of this session before the first suspension point, so that nothing below can
+        // touch the state of a recording that starts later.
+        let writer = activeWriter
+        let bridge = activeBridge
+        let capturedSettings = activeRecordingSettings
+        let scopedFolder = activeScopedFolderURL
         activeStream = nil
+        activeWriter = nil
         activeBridge = nil
         activeStateBox = nil
-
-        let capturedSettings = activeRecordingSettings
         activeRecordingSettings = nil
+        activeScopedFolderURL = nil
+        activeFilterDisplay = nil
+        activeSessionID = nil
+        isRecordingStudioCanvas = false
+        isRecording = false
+        isFinalizing = true
 
-        if let writer = activeWriter {
-            activeWriter = nil
+        stopTimers()
+        if let activity = recordingActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            recordingActivity = nil
+        }
+        recordingRegionBorderOverlay.hide()
+        hideTemporaryCustomRegionPiP()
+        pipWindowController.endContainedPlacement()
+        keystrokeMonitor.stop()
+        keystrokeOverlay.unpinAfterCapture()
+        keystrokeHUDState = KeystrokeHUDState()
+        statusMessage = "Finalizing YouTube MP4…"
+
+        try? await stream.stopCapture()
+        withExtendedLifetime(bridge) {}
+
+        var savedURL: URL?
+        if let writer {
             do {
-                let savedURL = try await writer.finish()
-                self.lastRecordedURL = savedURL
-                self.lastCaptionsSRTURL = nil
-                self.statusMessage = "Saved: \(savedURL.lastPathComponent)"
-                self.errorMessage = nil
-                if let cfg = capturedSettings, cfg.captionsEnabled {
-                    await generateCaptions(for: savedURL, settings: cfg)
-                }
+                let url = try await writer.finish()
+                savedURL = url
+                lastRecordedURL = url
+                lastCaptionsSRTURL = nil
+                statusMessage = "Saved: \(url.lastPathComponent)"
+                errorMessage = interruption.map { "Recording stopped early: \($0) Everything up to that point was saved." }
             } catch {
-                self.errorMessage = error.localizedDescription
-                self.statusMessage = "Recording did not save"
+                errorMessage = interruption ?? error.localizedDescription
+                statusMessage = "Recording did not save"
             }
         }
-        releaseScopedFolder()
+        isFinalizing = false
+
+        if runCaptions, let savedURL,
+           let current = settingsStore?.settings ?? capturedSettings, current.captionsEnabled {
+            await generateCaptions(for: savedURL, settings: current)
+        }
+        scopedFolder?.stopAccessingSecurityScopedResource()
+    }
+
+    private func handleInterruption(_ message: String, sessionID: UUID) async {
+        guard activeSessionID == sessionID else { return } // Late callback from an earlier recording
+        if isStartingRecording {
+            startupInterruption = message
+        } else {
+            await stopRecording(interruption: message)
+        }
+    }
+
+    private func hideTemporaryCustomRegionPiP() {
+        guard didShowTemporaryCustomRegionPiP else { return }
+        didShowTemporaryCustomRegionPiP = false
+        if isStudioCanvasOpen {
+            hideFloatingPiPWindowOnly()
+        } else {
+            hidePiPBubble()
+        }
+    }
+
+    /// True while quitting now would leave an unplayable file: the MP4 index is written only at the end.
+    public var needsFinalizationBeforeQuit: Bool {
+        isRecording || isStartingRecording || isFinalizing
+    }
+
+    public func finalizeForTermination() async {
+        // A start can be stuck behind a permission prompt, so do not wait for it forever.
+        for _ in 0..<200 where isStartingRecording {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        await stopRecording(runCaptions: false)
+        while isFinalizing {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    private func makeDisplayFilter(for display: SCDisplay) async throws -> SCContentFilter {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let ownOverlayIDs = Set([
+            pipWindowController.windowID,
+            recordingRegionBorderOverlay.windowID,
+            keystrokeOverlay.windowID
+        ].compactMap { $0 })
+        return SCContentFilter(
+            display: display,
+            excludingWindows: content.windows.filter { ownOverlayIDs.contains($0.windowID) }
+        )
+    }
+
+    /// A bubble first shown during a recording has a window that the running filter does not exclude yet.
+    private func refreshDisplayFilterIfRecording() async {
+        guard isRecording, let display = activeFilterDisplay,
+              let filter = try? await makeDisplayFilter(for: display) else { return }
+        activeStream?.updateContentFilter(filter, completionHandler: nil)
     }
 
     public func generateCaptionsForLastRecording(settings: AppSettings) async {
@@ -852,7 +980,10 @@ public final class ScreenCaptureEngine: ObservableObject {
     }
 
     private func generateCaptions(for videoURL: URL, settings: AppSettings) async {
-        guard !isGeneratingCaptions else { return }
+        guard !isGeneratingCaptions else {
+            captionStatusMessage = "Still captioning the previous recording. Click Generate Captions when it has finished."
+            return
+        }
         isGeneratingCaptions = true
         captionStatusMessage = "Extracting audio & running top-to-bottom BYOK AI captions…"
         defer { isGeneratingCaptions = false }
@@ -861,13 +992,19 @@ public final class ScreenCaptureEngine: ObservableObject {
             let extracted = try await CaptionAudioExtractor.extractM4A(from: videoURL)
             defer { try? FileManager.default.removeItem(at: extracted.audioURL) }
 
+            // Consent may have been revoked during the recording or the extraction. Use the live value.
+            let current = settingsStore?.settings ?? settings
+            let liveStore = settingsStore
             let result = try await CaptionFailoverExecutor.runTopToBottom(
                 audioFileURL: extracted.audioURL,
                 durationSeconds: extracted.durationSeconds,
-                slots: settings.captionKeySlots,
-                consentGranted: settings.captionsConsentGranted,
+                slots: current.captionKeySlots,
+                consentGranted: current.captionsConsentGranted,
                 keyLookup: { KeychainKeyStore.shared.readKey(for: $0) },
-                client: URLSessionCaptionClient()
+                client: URLSessionCaptionClient(),
+                isConsentCurrent: { @MainActor in
+                    liveStore?.settings.captionsConsentGranted ?? current.captionsConsentGranted
+                }
             )
 
             let baseURL = videoURL.deletingPathExtension()
@@ -895,16 +1032,49 @@ public final class ScreenCaptureEngine: ObservableObject {
         panel.nameFieldStringValue = sourceURL.lastPathComponent
         panel.allowedContentTypes = [.mpeg4Movie]
         if panel.runModal() == .OK, let destination = panel.url {
-            do {
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.removeItem(at: destination)
+            let folder = outputFolderURL ?? bookmarkStore.resolveFolderURL()
+            statusMessage = "Exporting copy…"
+            Task { @MainActor [weak self] in
+                do {
+                    let didCopy = try await Task.detached(priority: .userInitiated) {
+                        try Self.exportCopy(of: sourceURL, to: destination, sourceFolder: folder)
+                    }.value
+                    self?.statusMessage = didCopy
+                        ? "Exported copy: \(destination.lastPathComponent)"
+                        : "Already saved at that location: \(destination.lastPathComponent)"
+                } catch {
+                    self?.errorMessage = "Save As failed: \(error.localizedDescription)"
                 }
-                try FileManager.default.copyItem(at: sourceURL, to: destination)
-                statusMessage = "Exported copy: \(destination.lastPathComponent)"
-            } catch {
-                errorMessage = "Save As failed: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Copies off the main thread. Returns false, touching nothing, when `destination` is the recording
+    /// itself: removing "the existing file" first would delete the only copy.
+    private nonisolated static func exportCopy(of source: URL, to destination: URL, sourceFolder: URL?) throws -> Bool {
+        // In the sandbox, a bookmarked folder is readable only between start and stop.
+        let didStart = sourceFolder?.startAccessingSecurityScopedResource() ?? false
+        defer { if didStart { sourceFolder?.stopAccessingSecurityScopedResource() } }
+
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: destination.path) else {
+            try fileManager.copyItem(at: source, to: destination)
+            return true
+        }
+        let sourceID = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        let destinationID = try? destination.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        if let sourceID, let destinationID, sourceID.isEqual(destinationID) {
+            return false
+        }
+        // Copy completely first, then swap, so a failed copy cannot destroy the file being replaced.
+        let staging = try fileManager.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true
+        )
+        defer { try? fileManager.removeItem(at: staging) }
+        let staged = staging.appendingPathComponent(destination.lastPathComponent)
+        try fileManager.copyItem(at: source, to: staged)
+        _ = try fileManager.replaceItemAt(destination, withItemAt: staged)
+        return true
     }
 
     private func appKitFrame(for display: SCDisplay) -> CGRect {
@@ -925,12 +1095,20 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     private func startTimers() {
         stopTimers()
-        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        recordingStartedAt = Date()
+        // `.common` modes: default-mode timers stop while a menu is open or a control is being dragged,
+        // which freezes the recorded pointer and makes a counted clock fall behind.
+        let elapsed = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.elapsedSeconds += 1
+                guard let self, let start = self.recordingStartedAt else { return }
+                let seconds = max(0, Int(Date().timeIntervalSince(start)))
+                if self.elapsedSeconds != seconds { self.elapsedSeconds = seconds }
             }
         }
-        pointerPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        RunLoop.main.add(elapsed, forMode: .common)
+        elapsedTimer = elapsed
+
+        let pointer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.activeStateBox?.updatePointer(
@@ -940,6 +1118,8 @@ public final class ScreenCaptureEngine: ObservableObject {
                 self.tickKeystrokeHUD()
             }
         }
+        RunLoop.main.add(pointer, forMode: .common)
+        pointerPollTimer = pointer
     }
 
     private func startKeystrokeMonitoring() {
@@ -985,6 +1165,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         elapsedTimer = nil
         pointerPollTimer?.invalidate()
         pointerPollTimer = nil
+        recordingStartedAt = nil
     }
 
     private func releaseScopedFolder() {

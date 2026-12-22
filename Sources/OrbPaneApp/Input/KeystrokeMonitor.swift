@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CoreGraphics
+import Carbon.HIToolbox
 import OrbPaneCore
 
 @MainActor
@@ -14,6 +15,7 @@ public protocol KeystrokeMonitorProtocol: AnyObject {
 /// - Always captures local OrbPane keydowns.
 /// - Also attaches a global NSEvent monitor when Input Monitoring permission is granted
 ///   (Direct Notarized channel or approved MAS Input Monitoring).
+/// - Never forwards plain typing or secure-field input (see `KeystrokePrivacyFilter`).
 /// - Strictly ephemeral in-memory; never writes or logs keystrokes to disk.
 @MainActor
 public final class DualChannelKeystrokeMonitor: KeystrokeMonitorProtocol {
@@ -76,6 +78,12 @@ public final class DualChannelKeystrokeMonitor: KeystrokeMonitorProtocol {
         if event.modifierFlags.contains(.option)  { mods.insert(.option) }
         if event.modifierFlags.contains(.shift)   { mods.insert(.shift) }
         if event.modifierFlags.contains(.command) { mods.insert(.command) }
+
+        guard KeystrokePrivacyFilter.mayDisplay(
+            keyCode: event.keyCode,
+            modifiers: mods,
+            isSecureInputActive: IsSecureEventInputEnabled()
+        ) else { return }
 
         let tokens = KeystrokeFormatter.formatTokens(
             keyCode: event.keyCode,

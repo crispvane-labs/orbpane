@@ -88,6 +88,7 @@ public enum HelpTopic: String, CaseIterable, Identifiable, Sendable {
             • Local-First & Zero-PII: No accounts, no tracking, and no analytics telemetry.
             • On-Device Processing: Screen recording, virtual pointer compositing, 2-second ephemeral keystroke badges, and Vision person segmentation run locally on your Mac.
             • Optional AI Captions: Disabled by default. Keys are stored only in macOS Keychain, and explicit opt-in consent is required before any audio leaves your Mac to your chosen API endpoint.
+            • Optional YouTube: If you search for or insert a YouTube video in Studio Canvas, your search text, IP address and player activity go to YouTube (Google) under Google's privacy policy. Nothing is sent to YouTube unless you use this feature.
 
             Privacy Policy:
             https://crispvanelabs.com/orbpane/privacy
@@ -107,6 +108,7 @@ public enum HelpTopic: String, CaseIterable, Identifiable, Sendable {
 
             • OrbPane Core uses native Apple macOS frameworks (SwiftUI, AppKit, ScreenCaptureKit, AVFoundation, Vision, CoreImage, Security/Keychain) with zero third-party runtime SDKs.
             • Optional BYOK AI Captions only communicate with third-party AI APIs (such as Google Gemini, Groq, or OpenAI-compatible endpoints) after you explicitly enable Captions, supply your own API key(s), and grant opt-in consent.
+            • Optional YouTube search and embeds in Studio Canvas load content from YouTube (Google) through Apple's WebKit, only when you use them.
             """
         }
     }

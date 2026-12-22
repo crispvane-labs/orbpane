@@ -25,7 +25,7 @@ private struct UncheckedSampleBuffer: @unchecked Sendable {
 }
 
 public final class MP4RecordingWriter: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.crispvanelabs.orbpane.mp4writer", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.crispvanelabs.orbpane.mp4writer", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let outputURL: URL
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
@@ -41,13 +41,26 @@ public final class MP4RecordingWriter: @unchecked Sendable {
     private var videoFrameCount = 0
     private var isFinished = false
 
+    private let overlayStateProvider: @Sendable () -> CompositorFrameState
+    private let onFailure: @Sendable (String) -> Void
+    private var didReportFailure = false
+    private var pacer: VideoFramePacer
+    private var lastRealPTS: CMTime = .invalid
+    private var lastSourcePixelBuffer: CVPixelBuffer?
+    private var stillContentTimer: (any DispatchSourceTimer)?
+
     public init(
         outputURL: URL,
         configuration: YouTubeExportConfiguration,
         includeSystemAudio: Bool,
-        includeMicrophone: Bool
+        includeMicrophone: Bool,
+        overlayStateProvider: @escaping @Sendable () -> CompositorFrameState,
+        onFailure: @escaping @Sendable (String) -> Void
     ) throws {
         self.outputURL = outputURL
+        self.overlayStateProvider = overlayStateProvider
+        self.onFailure = onFailure
+        self.pacer = VideoFramePacer(frameRate: configuration.frameRate)
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try? FileManager.default.removeItem(at: outputURL)
         }
@@ -89,22 +102,8 @@ public final class MP4RecordingWriter: @unchecked Sendable {
             )
         )
 
-        if includeSystemAudio {
-            let sAudio = AVAssetWriterInput(
-                mediaType: .audio,
-                outputSettings: configuration.makeAudioOutputSettings()
-            )
-            sAudio.expectsMediaDataInRealTime = true
-            if writer.canAdd(sAudio) {
-                writer.add(sAudio)
-                self.systemAudioInput = sAudio
-            } else {
-                self.systemAudioInput = nil
-            }
-        } else {
-            self.systemAudioInput = nil
-        }
-
+        // Microphone first: YouTube and most players use only the first audio track of an MP4, and the
+        // narration must not be the one that is dropped. (QuickTime plays both tracks.)
         if includeMicrophone {
             let mAudio = AVAssetWriterInput(
                 mediaType: .audio,
@@ -121,6 +120,22 @@ public final class MP4RecordingWriter: @unchecked Sendable {
             self.micAudioInput = nil
         }
 
+        if includeSystemAudio {
+            let sAudio = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: configuration.makeAudioOutputSettings()
+            )
+            sAudio.expectsMediaDataInRealTime = true
+            if writer.canAdd(sAudio) {
+                writer.add(sAudio)
+                self.systemAudioInput = sAudio
+            } else {
+                self.systemAudioInput = nil
+            }
+        } else {
+            self.systemAudioInput = nil
+        }
+
         guard writer.startWriting() else {
             throw RecordingWriterError.failedToStartWriting(writer.error?.localizedDescription ?? "Unknown error")
         }
@@ -134,31 +149,106 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
 
         let box = UncheckedSampleBuffer(value: sampleBuffer)
+        let arrival = Self.hostSeconds()
         queue.async { [weak self] in
-            guard let self, !self.isFinished, self.writer.status == .writing else { return }
+            guard let self, self.canWrite() else { return }
             guard let sourcePixelBuffer = CMSampleBufferGetImageBuffer(box.value) else { return }
             let pts = CMSampleBufferGetPresentationTimeStamp(box.value)
+            guard pts.isNumeric else { return }
 
             if !self.sessionStarted {
                 self.sessionStartPTS = pts
                 self.writer.startSession(atSourceTime: pts)
                 self.sessionStarted = true
+                self.startStillContentTimer()
             }
 
-            guard self.videoInput.isReadyForMoreMediaData else { return }
+            // Remember the newest content even if this frame is not written, so that a repeat shows it.
+            self.lastRealPTS = pts
+            self.lastSourcePixelBuffer = sourcePixelBuffer
+            self.pacer.noteRealFrame(pts: CMTimeGetSeconds(pts), arrival: arrival)
 
-            if let pool = self.pixelBufferAdaptor.pixelBufferPool,
-               let composited = self.compositor.render(
-                   sourcePixelBuffer: sourcePixelBuffer,
-                   into: pool,
-                   state: state
-               ) {
-                if self.pixelBufferAdaptor.append(composited, withPresentationTime: pts) {
-                    self.videoFrameCount += 1
-                }
+            guard self.pacer.canAppend(pts: CMTimeGetSeconds(pts)),
+                  self.videoInput.isReadyForMoreMediaData else { return }
+
+            if self.pixelBufferAdaptor.pixelBufferPool != nil {
+                self.appendComposited(sourcePixelBuffer, at: pts, state: state)
             } else if self.videoInput.append(box.value) {
                 self.videoFrameCount += 1
+                self.pacer.noteAppended(pts: CMTimeGetSeconds(pts))
+            } else {
+                self.reportFailureIfNeeded()
             }
+        }
+    }
+
+    private static func hostSeconds() -> Double {
+        CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+    }
+
+    /// Runs on `queue`. Also surfaces a writer that has failed (for example, disk full), which would
+    /// otherwise discard every later frame while the UI still shows a running recording.
+    private func canWrite() -> Bool {
+        guard !isFinished else { return false }
+        if writer.status == .writing { return true }
+        reportFailureIfNeeded()
+        return false
+    }
+
+    private func reportFailureIfNeeded() {
+        guard writer.status == .failed, !didReportFailure else { return }
+        didReportFailure = true
+        onFailure(writer.error?.localizedDescription ?? "The video file could not be written.")
+    }
+
+    private func appendComposited(_ source: CVPixelBuffer, at pts: CMTime, state: CompositorFrameState) {
+        guard let pool = pixelBufferAdaptor.pixelBufferPool,
+              let composited = compositor.render(sourcePixelBuffer: source, into: pool, state: state) else { return }
+        if pixelBufferAdaptor.append(composited, withPresentationTime: pts) {
+            videoFrameCount += 1
+            pacer.noteAppended(pts: CMTimeGetSeconds(pts))
+        } else {
+            reportFailureIfNeeded()
+        }
+    }
+
+    /// ScreenCaptureKit sends no frames while the captured content is still. Without this timer the
+    /// webcam bubble, pointer and keystroke HUD freeze in the video until something on screen changes.
+    private func startStillContentTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + pacer.frameInterval, repeating: pacer.frameInterval, leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.repeatLastFrameIfContentIsStill()
+        }
+        stillContentTimer = timer
+        timer.resume()
+    }
+
+    private func repeatLastFrameIfContentIsStill() {
+        guard canWrite(),
+              videoInput.isReadyForMoreMediaData,
+              let source = lastSourcePixelBuffer,
+              let realSeconds = pacer.lastRealPTS,
+              let seconds = pacer.repeatPTS(arrivalClock: Self.hostSeconds()),
+              pacer.canAppend(pts: seconds) else { return }
+        let elapsed = CMTime(seconds: seconds - realSeconds, preferredTimescale: 1_000_000_000)
+        appendComposited(source, at: CMTimeAdd(lastRealPTS, elapsed), state: overlayStateProvider())
+    }
+
+    private func stopStillContentTimer() {
+        stillContentTimer?.cancel()
+        stillContentTimer = nil
+        lastSourcePixelBuffer = nil
+    }
+
+    /// Abandons a recording that never started and removes its partial file.
+    public func cancel() {
+        queue.async {
+            guard !self.isFinished else { return }
+            self.isFinished = true
+            self.stopStillContentTimer()
+            self.writer.cancelWriting()
+            try? FileManager.default.removeItem(at: self.outputURL)
         }
     }
 
@@ -192,22 +282,20 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
     }
 
-    /// Eliminates long initial microphone/audio silence by aligning the first audio buffer's hardware
-    /// clock cleanly to `sessionStartPTS` when the audio clock diverges from the video clock.
+    /// Rebases an audio track only when it is stamped by a clock unrelated to the video's. A device that
+    /// merely started late keeps its timestamps: moving it to `sessionStartPTS` would put the whole
+    /// narration ahead of the picture by the start-up delay.
     private func alignAudioSampleBuffer(_ sample: CMSampleBuffer, clockOffset: inout CMTime?) -> CMSampleBuffer {
         guard sessionStartPTS.isValid else { return sample }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard pts.isValid else { return sample }
 
         if clockOffset == nil {
-            let delta = CMTimeSubtract(pts, sessionStartPTS)
-            let deltaSec = CMTimeGetSeconds(delta)
-            // If audio hardware clock is ahead/behind video start by > 0.35s, snap its offset to sessionStartPTS
-            if abs(deltaSec) > 0.35 {
-                clockOffset = delta
-            } else {
-                clockOffset = .zero
-            }
+            let seconds = AudioClockAlignment.offset(
+                firstAudioPTS: CMTimeGetSeconds(pts),
+                timelineNow: pacer.timelineNow(arrivalClock: Self.hostSeconds()) ?? CMTimeGetSeconds(sessionStartPTS)
+            )
+            clockOffset = seconds == 0 ? .zero : CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
         }
 
         guard let offset = clockOffset, CMTimeCompare(offset, .zero) != 0 else {
@@ -253,11 +341,18 @@ public final class MP4RecordingWriter: @unchecked Sendable {
                     return
                 }
                 self.isFinished = true
+                self.stopStillContentTimer()
 
                 if !self.sessionStarted || self.videoFrameCount == 0 {
                     self.writer.cancelWriting()
                     try? FileManager.default.removeItem(at: self.outputURL)
                     continuation.resume(throwing: RecordingWriterError.noFramesRecorded)
+                    return
+                }
+
+                guard self.writer.status == .writing else {
+                    let msg = self.writer.error?.localizedDescription ?? "Writer status \(self.writer.status.rawValue)"
+                    continuation.resume(throwing: RecordingWriterError.finishFailed(msg))
                     return
                 }
 
@@ -267,7 +362,13 @@ public final class MP4RecordingWriter: @unchecked Sendable {
 
                 self.writer.finishWriting {
                     if self.writer.status == .completed {
-                        continuation.resume(returning: self.outputURL)
+                        let outURL = self.outputURL
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            // If both system audio and microphone were recorded, mix into a single 48 kHz
+                            // stereo AAC track so YouTube and standard players play both narration and system audio.
+                            _ = try? DualAudioTrackMixer.mixToSingleAudioTrackIfNeeded(at: outURL)
+                            continuation.resume(returning: outURL)
+                        }
                     } else {
                         let msg = self.writer.error?.localizedDescription ?? "Writer status \(self.writer.status.rawValue)"
                         continuation.resume(throwing: RecordingWriterError.finishFailed(msg))

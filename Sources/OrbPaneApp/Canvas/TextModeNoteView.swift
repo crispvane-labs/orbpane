@@ -58,6 +58,10 @@ public final class NoteCanvasController: ObservableObject {
     /// Security-scoped URLs retained for active embedded objects
     private var securityScopedURLs: [UUID: URL] = [:]
 
+    /// The note itself. The text view is destroyed whenever the canvas shows Slides or closes, so it
+    /// must not be the only place that holds the user's text.
+    public internal(set) var noteText: String = ""
+
     weak var textView: NSTextView?
     weak var scrollView: NSScrollView?
     var refreshExclusionAndFont: (() -> Void)?
@@ -327,8 +331,12 @@ public final class NoteCanvasController: ObservableObject {
         refreshExclusionAndFont?()
     }
 
-    public func clearNote() {
+    public func pauseAllPlayback() {
         for p in videoPlayers.values { p.pause() }
+    }
+
+    public func clearNote() {
+        pauseAllPlayback()
         videoPlayers.removeAll()
         highResImages.removeAll()
         for scoped in securityScopedURLs.values {
@@ -337,9 +345,11 @@ public final class NoteCanvasController: ObservableObject {
         securityScopedURLs.removeAll()
         embeddedObjects.removeAll()
         hasTextContent = false
+        noteText = ""
         limitNotice = nil
         guard let tv = textView else { return }
         tv.textStorage?.setAttributedString(NSAttributedString(string: ""))
+        tv.undoManager?.removeAllActions() // Older undo steps refer to ranges that no longer exist
         refreshExclusionAndFont?()
         focusTopLeftCursor()
     }
@@ -447,6 +457,7 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.heightTracksTextView = false
         textView.textContainer?.containerSize = NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude)
+        textView.string = noteController.noteText
         textView.delegate = context.coordinator
 
         scrollView.documentView = textView
@@ -498,6 +509,8 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
         weak var textView: NSTextView?
         var latestColorScheme: ColorScheme = .light
         private var isUpdatingLayout = false
+        private var lastLayoutSignature = ""
+        private let noteUndoManager = UndoManager()
 
         init(settingsStore: AppSettingsStore, noteController: NoteCanvasController) {
             self.settingsStore = settingsStore
@@ -522,8 +535,13 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             applyExclusionAndDynamicFont(colorScheme: latestColorScheme)
         }
 
+        public func undoManager(for view: NSTextView) -> UndoManager? {
+            noteUndoManager
+        }
+
         public func textDidChange(_ notification: Notification) {
             if let tv = textView {
+                noteController.noteText = tv.string
                 let nonEmpty = !tv.string.isEmpty
                 if noteController.hasTextContent != nonEmpty {
                     noteController.hasTextContent = nonEmpty
@@ -557,6 +575,20 @@ public struct TextModeNoteEditorRepresentable: NSViewRepresentable {
             let scrollOffsetY = max(0, scrollView.contentView.bounds.origin.y)
 
             let settings = settingsStore.settings
+
+            // This runs on every SwiftUI update, scroll and drag event, and each pass can lay out the whole
+            // note up to a dozen times to find a font size. Skip passes in which no input has changed.
+            let text = textView.string
+            let pipSignature = settings.pipEnabled
+                ? "\(Int(scrollOffsetY)),\(settings.pipNormalizedX),\(settings.pipNormalizedY),\(settings.pipNormalizedWidth),\(settings.pipNormalizedHeight),\(settings.pipIsCustomPositioned),\(settings.pipShape.rawValue)"
+                : "off"
+            let objectSignature = noteController.embeddedObjects.map {
+                "\($0.docX),\($0.docY),\($0.width),\($0.height),\($0.rotationDegrees)"
+            }.joined(separator: ";")
+            let signature = "\(viewportSize)|\(pipSignature)|\(objectSignature)|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)|\(text.utf16.count):\(text.hashValue)"
+            guard signature != lastLayoutSignature else { return }
+            lastLayoutSignature = signature
+
             let availableHeight = max(120, viewportSize.height - textView.textContainerInset.height * 2.0)
 
             func applyAllExclusions(includePagingAccessory: Bool) {
@@ -791,6 +823,7 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
         private var latestColorScheme: ColorScheme = .dark
         private var lastLayoutSignature: String = ""
         private var isUpdatingLayout = false
+        private let slideUndoManager = UndoManager()
 
         init(settingsStore: AppSettingsStore, mediaController: MediaBackdropController) {
             self.settingsStore = settingsStore
@@ -815,9 +848,11 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
                 if textView.string != slide.text {
                     textView.string = slide.text
                 }
+                slideUndoManager.removeAllActions() // Undo steps of another slide must not run on this text
                 lastLayoutSignature = ""
             } else if slide.text.isEmpty && !textView.string.isEmpty {
                 textView.string = ""
+                slideUndoManager.removeAllActions()
                 lastLayoutSignature = ""
             }
 
@@ -825,7 +860,7 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
             let objectsSig = slide.embeddedObjects.map { obj in
                 "\(obj.id.uuidString):\(Int(obj.docX)),\(Int(obj.docY)),\(Int(obj.width))x\(Int(obj.height))@\(Int(obj.rotationDegrees))"
             }.joined(separator: ";")
-            let sig = "\(slide.id.uuidString)|\(Int(stageSize.width))x\(Int(stageSize.height))|\(objectsSig)|\(settings.pipEnabled)|\(Int(settings.pipNormalizedX * 100))|\(Int(settings.pipNormalizedY * 100))|\(Int(settings.pipNormalizedWidth * 100))|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)"
+            let sig = "\(slide.id.uuidString)|\(Int(stageSize.width))x\(Int(stageSize.height))|\(objectsSig)|\(settings.pipEnabled)|\(Int(settings.pipNormalizedX * 100))|\(Int(settings.pipNormalizedY * 100))|\(Int(settings.pipNormalizedWidth * 100))|\(Int(settings.pipNormalizedHeight * 100))|\(settings.pipIsCustomPositioned)|\(settings.pipShape.rawValue)|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)"
             if sig == lastLayoutSignature {
                 return
             }
@@ -837,6 +872,10 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
             }
             textView.insertionPointColor = (colorScheme == .dark) ? .white : .black
             applySlideLayout()
+        }
+
+        public func undoManager(for view: NSTextView) -> UndoManager? {
+            slideUndoManager
         }
 
         public func textView(

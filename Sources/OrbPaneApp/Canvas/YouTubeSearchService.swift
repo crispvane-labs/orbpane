@@ -16,6 +16,16 @@ public enum YouTubeSearchError: LocalizedError {
 }
 
 public enum YouTubeSearchService {
+    private static let maxResponseBytes = 8_000_000
+
+    /// Ephemeral: YouTube's cookies and responses are never written to disk or reused between launches.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: config)
+    }()
+
     public static func search(query: String) async throws -> [YouTubeSearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -34,8 +44,7 @@ public enum YouTubeSearchService {
             ]
         }
 
-        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://www.youtube.com/results?search_query=\(encoded)") else {
+        guard let url = YouTubeSearchURLBuilder.url(forQuery: trimmed) else {
             throw YouTubeSearchError.networkFailed("Invalid search query.")
         }
 
@@ -49,8 +58,17 @@ public enum YouTubeSearchService {
 
         let data: Data
         do {
-            let (respData, _) = try await URLSession.shared.data(for: request)
+            let (respData, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                throw YouTubeSearchError.networkFailed("HTTP \(status)")
+            }
+            guard respData.count <= maxResponseBytes else {
+                throw YouTubeSearchError.networkFailed("Unexpectedly large response.")
+            }
             data = respData
+        } catch let error as YouTubeSearchError {
+            throw error
         } catch {
             throw YouTubeSearchError.networkFailed(error.localizedDescription)
         }

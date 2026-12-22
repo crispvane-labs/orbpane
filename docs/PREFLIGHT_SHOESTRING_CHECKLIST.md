@@ -14,7 +14,7 @@
    - Verify alphabetized top-level menus after `OrbPane`: `Edit`, `File`, `Help`, `Settings`, `View`, `Window`.
    - Verify `About OrbPane` is under `OrbPane` (not `Help`), and every nested `Help` item opens only its own window.
 4. **Automated XCTest Suite:**
-   - Run `swift test` and confirm all `34/34` tests pass with `0` failures and `0` warnings.
+   - Run `swift test` and confirm all `65/65` tests pass with `0` failures and `0` warnings.
 
 ## Stage 2 — TestFlight Beta ($0)
 

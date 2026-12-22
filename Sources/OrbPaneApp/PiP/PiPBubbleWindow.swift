@@ -27,6 +27,8 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     private var resizeStartMouseGlobal: NSPoint?
     private var resizeStartWindowFrame: NSRect?
     private var isProgrammaticFrameUpdate: Bool = false
+    /// Custom Region being recorded. While set, positions are reported relative to it, not to the screen.
+    private var containerRect: CGRect?
 
     public var windowID: CGWindowID? {
         guard let num = panel?.windowNumber, num > 0 else { return nil }
@@ -106,6 +108,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
             onClose: { [weak self] in
                 settingsStore.settings.pipEnabled = false
                 self?.hide()
+                pipEngine.stop() // Closing the bubble must also turn the camera off
             }
         )
         newPanel.contentView = FirstMouseHostingView(rootView: rootView)
@@ -114,7 +117,13 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     }
 
     public func hide() {
+        containerRect = nil
         panel?.orderOut(nil)
+    }
+
+    /// Reports positions relative to the screen again once a Custom Region recording has ended.
+    public func endContainedPlacement() {
+        containerRect = nil
     }
 
     public func positionInsideGlobalRect(
@@ -123,6 +132,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         isCustomPositioned: Bool
     ) {
         guard let panel else { return }
+        containerRect = globalRect
         let bounded = PiPGeometryMath.boundedFrame(
             in: globalRect.size,
             normalized: normalized,
@@ -144,6 +154,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
 
     public func resetFrame(to normalized: NormalizedPiPRect, targetScreen: NSScreen? = nil) {
         guard let panel else { return }
+        containerRect = nil
         let screenFrame = (targetScreen ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame
             ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let bounded = PiPGeometryMath.boundedFrame(
@@ -218,7 +229,7 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     private func publishGeometry() {
         guard !isProgrammaticFrameUpdate, let panel else { return }
         // Uses the current display the bubble was dragged onto (supports multi-display setups!)
-        let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenFrame = containerRect ?? (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let normalized = PiPGeometryMath.normalizedRect(fromAppKitWindowFrame: panel.frame, screenFrame: screenFrame)
         onGeometryChanged?(normalized)
     }

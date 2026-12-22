@@ -93,10 +93,25 @@ public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         pagingPanelController.hide()
+        noteController.pauseAllPlayback()
+        mediaController.pauseAllPlayback()
+
+        // Drop the view tree: YouTube web views would keep playing (and stay connected) in a hidden
+        // window. Text, slides and objects live in the controllers and are shown again by `open`.
+        let closing = window
+        window = nil
+        Task { @MainActor in closing?.contentView = nil }
+
         if let engine = activeCaptureEngine {
             engine.isStudioCanvasOpen = false
-            if let store = activeSettingsStore {
-                Task { await engine.syncPiPVisibility(settingsStore: store) }
+            let store = activeSettingsStore
+            Task { @MainActor in
+                if engine.isRecordingStudioCanvas {
+                    await engine.stopRecording(interruption: "The Studio Canvas window was closed.")
+                }
+                if let store {
+                    await engine.syncPiPVisibility(settingsStore: store)
+                }
             }
         }
     }
@@ -178,7 +193,9 @@ private struct StudioCanvasRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var captureEngine: ScreenCaptureEngine
-    @ObservedObject var pipEngine: WebcamPiPEngine
+    /// Deliberately not observed: it publishes a new image for every camera frame, which would rebuild the
+    /// whole canvas and lay out all text about 30 times a second. `LiveDraggablePiPBubbleView` observes it.
+    let pipEngine: WebcamPiPEngine
     @ObservedObject var noteController: NoteCanvasController
     @ObservedObject var mediaController: MediaBackdropController
     let getWindowID: () -> CGWindowID?
@@ -216,6 +233,7 @@ private struct StudioCanvasRootView: View {
                         minWidth: 106
                     ) {
                         revealedToolbarMode = .textMode
+                        mediaController.pauseAllPlayback()
                         settingsStore.settings.canvasMode = .textMode
                         noteController.focusTopLeftCursor()
                     }
@@ -226,6 +244,7 @@ private struct StudioCanvasRootView: View {
                         minWidth: 106
                     ) {
                         revealedToolbarMode = .mediaBackdrop
+                        noteController.pauseAllPlayback()
                         settingsStore.settings.canvasMode = .mediaBackdrop
                         showYouTubePicker = false
                         onSyncPagingOverlay(false, 0, 0)
@@ -312,7 +331,7 @@ private struct StudioCanvasRootView: View {
                             isPresented: $showClearSlidePopover,
                             palette: palette
                         ) {
-                            mediaController.clearMedia(resetCount: true)
+                            mediaController.clearMedia()
                         }
                         MonochromeButton("Delete Slide", isActive: false, minWidth: 112) {
                             mediaController.deleteCurrentSlide()
@@ -1061,6 +1080,7 @@ private struct LiveDraggablePiPBubbleView: View {
             if !isRecording {
                 Button {
                     settingsStore.settings.pipEnabled = false
+                    pipEngine.stop() // Closing the bubble must also turn the camera off
                     onSyncPagingOverlay(false, 0, 0)
                     noteController.refreshExclusionAndFont?()
                 } label: {
@@ -1628,6 +1648,7 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsAirPlayForMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .nonPersistent() // No YouTube / Google cookies on disk
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
@@ -1645,7 +1666,7 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
     private func loadEmbed(in webView: WKWebView, coordinator: Coordinator) {
         coordinator.loadedVideoID = videoID
         let origin = "https://crispvanelabs.com"
-        let embedSrc = "https://www.youtube.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&enablejsapi=1&vq=hd2160&origin=\(origin)"
+        let embedSrc = "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&enablejsapi=1&vq=hd2160&origin=\(origin)"
         let html = """
         <!DOCTYPE html>
         <html>

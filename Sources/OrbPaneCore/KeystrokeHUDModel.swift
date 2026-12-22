@@ -70,6 +70,29 @@ public enum KeystrokeFormatter {
     }
 }
 
+/// Decides which key presses may be shown, and therefore burned into the recording.
+/// Plain typing (letters, digits, symbols, also with ⇧ or ⌥) is never shown: it can be a password,
+/// an API key or a private message. Shortcuts with ⌘ or ⌃ and non-text keys are shown.
+public enum KeystrokePrivacyFilter {
+    private static let nonTextKeyCodes: Set<UInt16> = [
+        36, 76, 48, 51, 53, 117,            // Return, Enter, Tab, Delete, Esc, Forward Delete
+        123, 124, 125, 126,                 // Arrows
+        115, 116, 119, 121,                 // Home, Page Up, End, Page Down
+        122, 120, 99, 118, 96, 97, 98, 100, // F1–F8
+        101, 109, 103, 111                  // F9–F12
+    ]
+
+    public static func mayDisplay(
+        keyCode: UInt16,
+        modifiers: KeystrokeModifiers,
+        isSecureInputActive: Bool
+    ) -> Bool {
+        guard !isSecureInputActive else { return false }
+        if modifiers.contains(.command) || modifiers.contains(.control) { return true }
+        return nonTextKeyCodes.contains(keyCode)
+    }
+}
+
 public struct KeystrokeBadge: Equatable, Sendable {
     public let tokens: [String]
     public let appearedAt: TimeInterval

@@ -35,6 +35,26 @@ public enum CaptionProviderKind: String, Codable, CaseIterable, Sendable, Identi
         }
     }
 
+    /// Short name used wherever the app must say who receives the user's audio.
+    public var recipientName: String {
+        switch self {
+        case .gemini: return "Google (Gemini)"
+        case .groqWhisper: return "Groq (Whisper)"
+        case .openAI: return "OpenAI (Whisper)"
+        case .customOpenAICompatible: return "Custom endpoint"
+        }
+    }
+
+    /// Largest audio file that the provider accepts in one request, or nil when it depends on the
+    /// user's plan. Gemini: 100 MB per inline payload, of which base64 leaves about 75 MB for audio.
+    public var maxUploadAudioBytes: Int? {
+        switch self {
+        case .gemini: return 74_000_000
+        case .openAI: return 25_000_000
+        case .groqWhisper, .customOpenAICompatible: return nil
+        }
+    }
+
     /// Automatically infers the caption provider from the API key prefix or user label
     /// when the Provider dropdown is hidden.
     public static func infer(
@@ -136,9 +156,27 @@ public struct CaptionAPIKeySlot: Codable, Equatable, Identifiable, Sendable {
         return trimmed
     }
 
-    /// Validates that custom endpoints use HTTPS (or loopback 127.0.0.1 / localhost for local runtimes).
+    /// Names the recipient and host, e.g. "Groq (Whisper) — api.groq.com", for disclosure next to each key.
+    public var recipientDisclosure: String {
+        let host = URL(string: resolvedEndpointURL)?.host ?? "invalid endpoint"
+        return "\(provider.recipientName) — \(host)"
+    }
+
+    /// Validates that custom endpoints use HTTPS (or loopback 127.0.0.1 / localhost for local runtimes),
+    /// while blocking credential-bearing URLs and link-local / cloud metadata hosts (SSRF hardening).
     public static func isAllowedEndpointURL(_ urlString: String) -> Bool {
-        guard let url = URL(string: urlString), let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        // Reject embedded credentials (e.g. https://user:pass@host)
+        if url.user != nil || url.password != nil {
+            return false
+        }
+        // Block link-local / cloud metadata addresses (e.g. 169.254.169.254, fe80::)
+        if host.hasPrefix("169.254.") || host.hasPrefix("fe80:") || host == "metadata.google.internal" {
             return false
         }
         if scheme == "https" {
@@ -151,14 +189,34 @@ public struct CaptionAPIKeySlot: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Opt-in disclosure text (Apple Guideline 5.1.2(i)): what is sent, to whom, and why.
+public enum CaptionConsentDisclosure {
+    public static func text(for slots: [CaptionAPIKeySlot]) -> String {
+        var seen: Set<String> = []
+        let recipients = slots.filter(\.isEnabled).map(\.recipientDisclosure).filter { seen.insert($0).inserted }
+        let current = recipients.isEmpty ? "none configured yet" : recipients.joined(separator: "; ")
+        return "When AI Captions are on, OrbPane extracts the full audio track (your voice and any recorded system audio) after each recording stops and sends it over HTTPS to a third-party AI service to be transcribed. "
+            + "Recipients for your current keys: \(current). "
+            + "Depending on the keys you add, the recipient can be Google (Gemini), Groq (Whisper) or OpenAI (Whisper). If one fails, the same audio is sent to the next key in your list. "
+            + "Each provider handles the audio under its own terms and privacy policy. You can revoke this consent here at any time."
+    }
+}
+
 public struct CaptionSegment: Equatable, Sendable {
+    /// 99:59:59.999, the largest value that an SRT/VTT `HH:MM:SS` timestamp can hold.
+    public static let maxTimestampSeconds: Double = 359_999.999
+
     public let startSeconds: Double
     public let endSeconds: Double
     public let text: String
 
     public init(startSeconds: Double, endSeconds: Double, text: String) {
-        self.startSeconds = max(0, startSeconds)
-        self.endSeconds = max(self.startSeconds + 0.1, endSeconds)
+        // Timestamps come from a remote API: clamp so NaN / infinite / huge values cannot trap in Int().
+        func safe(_ v: Double) -> Double {
+            v.isFinite ? min(max(0, v), Self.maxTimestampSeconds) : 0
+        }
+        self.startSeconds = safe(startSeconds)
+        self.endSeconds = max(self.startSeconds + 0.1, safe(endSeconds))
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
@@ -187,7 +245,7 @@ public enum SRTFormatter {
     }
 
     public static func formatTimestamp(_ seconds: Double, separator: String) -> String {
-        let clamped = max(0, seconds)
+        let clamped = seconds.isFinite ? min(max(0, seconds), CaptionSegment.maxTimestampSeconds) : 0
         let totalMillis = Int((clamped * 1000.0).rounded())
         let hours = totalMillis / 3_600_000
         let minutes = (totalMillis % 3_600_000) / 60_000
@@ -280,7 +338,8 @@ public enum CaptionFailoverExecutor {
         slots: [CaptionAPIKeySlot],
         consentGranted: Bool,
         keyLookup: @Sendable (UUID) -> String?,
-        client: any CaptionTranscriptionClient
+        client: any CaptionTranscriptionClient,
+        isConsentCurrent: @Sendable () async -> Bool = { true }
     ) async throws -> CaptionFailoverResult {
         guard consentGranted else {
             throw CaptionFailoverError.consentNotGranted
@@ -305,6 +364,10 @@ public enum CaptionFailoverExecutor {
                     message: "Blocked insecure non-HTTPS endpoint URL"
                 ))
                 continue
+            }
+
+            guard await isConsentCurrent() else {
+                throw CaptionFailoverError.consentNotGranted
             }
 
             do {

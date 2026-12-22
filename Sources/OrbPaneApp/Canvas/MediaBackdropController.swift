@@ -18,7 +18,6 @@ public final class MediaBackdropController: ObservableObject {
     }
     @Published public private(set) var currentSeconds: Double = 0
     @Published public private(set) var durationSeconds: Double = 0
-    @Published public private(set) var insertedBackdropCount: Int = 0
     @Published public var limitNotice: String?
     @Published public private(set) var statusMessage: String = "Insert an image, video, or YouTube link onto this slide."
 
@@ -140,17 +139,17 @@ public final class MediaBackdropController: ObservableObject {
                 mediaKind = .image(url)
                 statusMessage = "Slide \(slideDeck.selectedIndex + 1): \(url.lastPathComponent)"
             } else {
-                loadMediaInternal(url: url, forceVideo: false, incrementCount: false)
+                loadMediaInternal(url: url, forceVideo: false)
             }
         case .video(let url):
-            loadMediaInternal(url: url, forceVideo: true, incrementCount: false)
+            loadMediaInternal(url: url, forceVideo: true)
         }
     }
 
     // MARK: - Slide Backdrop Insertion (Capped at 88)
 
     private func canInsertAnotherBackdrop() -> Bool {
-        guard CanvasSecurityLimits.canInsert(currentCount: insertedBackdropCount) else {
+        guard slideDeck.canPlaceBackdropOnCurrentSlide() else {
             let msg = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) slide backdrops allowed."
             limitNotice = msg
             statusMessage = msg
@@ -200,10 +199,10 @@ public final class MediaBackdropController: ObservableObject {
 
     public func loadMedia(url: URL, forceVideo: Bool = false) {
         guard canInsertAnotherBackdrop() else { return }
-        loadMediaInternal(url: url, forceVideo: forceVideo, incrementCount: true)
+        loadMediaInternal(url: url, forceVideo: forceVideo)
     }
 
-    private func loadMediaInternal(url: URL, forceVideo: Bool, incrementCount: Bool) {
+    private func loadMediaInternal(url: URL, forceVideo: Bool) {
         teardownBackdropPlayerOnly()
         if url.startAccessingSecurityScopedResource() {
             activeSecurityScopedURL = url
@@ -220,7 +219,6 @@ public final class MediaBackdropController: ObservableObject {
             self.mediaKind = .image(imgURL)
             self.slideDeck.updateCurrentBackdrop(.image(imgURL))
             self.slideThumbnails[slideDeck.currentSlide.id] = upscaledImg
-            if incrementCount { self.insertedBackdropCount += 1 }
             self.limitNotice = nil
             self.statusMessage = "Slide \(slideDeck.selectedIndex + 1): \(imgURL.lastPathComponent)"
 
@@ -232,7 +230,6 @@ public final class MediaBackdropController: ObservableObject {
             self.mediaKind = .video(vidURL)
             self.slideDeck.updateCurrentBackdrop(.video(vidURL))
             self.slideThumbnails.removeValue(forKey: slideDeck.currentSlide.id)
-            if incrementCount { self.insertedBackdropCount += 1 }
             self.limitNotice = nil
             self.isPlaying = false
             self.currentSeconds = 0
@@ -602,7 +599,14 @@ public final class MediaBackdropController: ObservableObject {
         currentSeconds = clamped
     }
 
-    public func clearMedia(resetCount: Bool = true) {
+    /// Pauses every player, e.g. when the canvas closes or switches mode and its controls disappear.
+    public func pauseAllPlayback() {
+        player?.pause()
+        isPlaying = false
+        for embedded in slideVideoPlayers.values { embedded.pause() }
+    }
+
+    public func clearMedia() {
         teardownBackdropPlayerOnly()
         for obj in currentSlideEmbeddedObjects {
             cleanupEmbeddedObjectResources(id: obj.id)
@@ -611,10 +615,7 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.updateCurrentText("")
         slideDeck.updateCurrentBackdrop(.none)
         slideDeck.updateCurrentEmbeddedObjects([])
-        if resetCount {
-            insertedBackdropCount = 0
-            limitNotice = nil
-        }
+        limitNotice = nil
         statusMessage = "Slide \(slideDeck.selectedIndex + 1): Insert an image, video, or YouTube link."
     }
 

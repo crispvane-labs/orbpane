@@ -174,6 +174,15 @@ public enum CaptureRegionMath {
         )
     }
 
+    /// Pixel size to request from ScreenCaptureKit: the largest even size with the source's own aspect
+    /// ratio that fits in the export frame. The stream then contains no letterbox bars of its own, so
+    /// `FrameCompositor` adds the bars and its pointer / click-ring mapping matches the content.
+    public static func streamPixelSize(sourceSize: CGSize, into targetSize: CGSize) -> (width: Int, height: Int) {
+        let fit = aspectFitRect(sourceSize: sourceSize, into: targetSize)
+        func even(_ v: CGFloat) -> Int { max(2, Int((v / 2).rounded(.down)) * 2) }
+        return (even(fit.width), even(fit.height))
+    }
+
     /// Computes an aspect-preserving fit rectangle inside a target YouTube frame (4K / 1080p / 720p).
     public static func aspectFitRect(sourceSize: CGSize, into targetSize: CGSize) -> CGRect {
         guard sourceSize.width > 0, sourceSize.height > 0,

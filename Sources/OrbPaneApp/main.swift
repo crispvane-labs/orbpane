@@ -4,5 +4,8 @@ MainActor.assumeIsolated {
     let appDelegate = AppDelegate()
     let application = NSApplication.shared
     application.delegate = appDelegate
-    application.run()
+    // `NSApplication.delegate` is weak: keep the delegate alive for as long as the app runs.
+    withExtendedLifetime(appDelegate) {
+        application.run()
+    }
 }

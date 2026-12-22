@@ -7,6 +7,7 @@ public enum CaptionHTTPSClientError: LocalizedError {
     case httpError(Int, String)
     case emptyResponse
     case audioExtractionFailed(String)
+    case audioTooLarge(megabytes: Int, limitMegabytes: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -14,7 +15,22 @@ public enum CaptionHTTPSClientError: LocalizedError {
         case .httpError(let code, let detail): return "HTTP \(code): \(detail)"
         case .emptyResponse: return "Provider returned an empty transcription."
         case .audioExtractionFailed(let msg): return "Could not extract audio track: \(msg)"
+        case .audioTooLarge(let size, let limit): return "Audio is \(size) MB; this provider accepts up to \(limit) MB per request. Nothing was sent."
         }
+    }
+}
+
+/// Refuses HTTP redirects. A redirect would resend the audio, and possibly the API key header, to a host
+/// that the user never configured or consented to. The 3xx status is then reported as an error.
+private final class RedirectRefusingDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 
@@ -24,8 +40,12 @@ public final class URLSessionCaptionClient: CaptionTranscriptionClient, @uncheck
     public init(timeoutSeconds: TimeInterval = 45) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds * 2
-        self.session = URLSession(configuration: config)
+        config.timeoutIntervalForResource = 600 // Whole transfer: 25 MB needs over 90 s on a slow uplink
+        self.session = URLSession(configuration: config, delegate: RedirectRefusingDelegate(), delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate() // A session retains its delegate until it is invalidated
     }
 
     public func transcribe(
@@ -34,6 +54,10 @@ public final class URLSessionCaptionClient: CaptionTranscriptionClient, @uncheck
         slot: CaptionAPIKeySlot,
         apiKey: String
     ) async throws -> [CaptionSegment] {
+        if let limit = slot.provider.maxUploadAudioBytes,
+           let size = try audioFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            throw CaptionHTTPSClientError.audioTooLarge(megabytes: size / 1_000_000, limitMegabytes: limit / 1_000_000)
+        }
         switch slot.provider {
         case .gemini:
             return try await transcribeWithGemini(
@@ -225,7 +249,12 @@ public enum CaptionAudioExtractor {
         guard let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
             throw CaptionHTTPSClientError.audioExtractionFailed("AVAssetExportSession unavailable.")
         }
-        try await exportSession.export(to: tempURL, as: .m4a)
+        do {
+            try await exportSession.export(to: tempURL, as: .m4a)
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL) // Never leave recorded audio in the temporary folder
+            throw error
+        }
         return (tempURL, durationSeconds)
     }
 }

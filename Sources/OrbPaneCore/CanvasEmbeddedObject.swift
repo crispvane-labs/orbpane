@@ -300,9 +300,9 @@ public enum YouTubeURLParser {
         }
 
         var videoID: String?
-        if host.contains("youtu.be") {
+        if host == "youtu.be" || host == "www.youtu.be" {
             videoID = url.pathComponents.dropFirst().first
-        } else if host.contains("youtube.com") {
+        } else if isYouTubeHost(host) {
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
                let v = comps.queryItems?.first(where: { $0.name == "v" })?.value {
                 videoID = v
@@ -316,13 +316,33 @@ public enum YouTubeURLParser {
 
         guard let rawID = videoID else { return nil }
         let cleanID = String(rawID.prefix(11))
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        guard cleanID.count == 11,
-              cleanID.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+        guard isValidVideoID(cleanID),
               let embedURL = URL(string: "https://www.youtube-nocookie.com/embed/\(cleanID)?rel=0&modestbranding=1") else {
             return nil
         }
         return (cleanID, embedURL)
+    }
+
+    /// Exactly 11 ASCII characters from YouTube's ID alphabet (`CharacterSet.alphanumerics` also accepts non-ASCII letters).
+    public static func isValidVideoID(_ id: String) -> Bool {
+        id.utf8.count == 11 && id.utf8.allSatisfy { b in
+            (48...57).contains(b) || (65...90).contains(b) || (97...122).contains(b) || b == 45 || b == 95
+        }
+    }
+
+    /// Matches the domain and its subdomains only, never look-alikes such as `youtube.com.example.org`.
+    private static func isYouTubeHost(_ host: String) -> Bool {
+        ["youtube.com", "youtube-nocookie.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+}
+
+public enum YouTubeSearchURLBuilder {
+    /// Percent-encodes everything outside the RFC 3986 unreserved set, so `&`, `+`, `#` and `=` stay part
+    /// of the query text instead of cutting it short or adding parameters.
+    public static func url(forQuery query: String) -> URL? {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "https://www.youtube.com/results?search_query=\(encoded)")
     }
 }
 
@@ -385,7 +405,7 @@ public enum YouTubeSearchParser {
         if let dict = node as? [String: Any] {
             if let vr = dict["videoRenderer"] as? [String: Any],
                let videoID = vr["videoId"] as? String,
-               videoID.count == 11,
+               YouTubeURLParser.isValidVideoID(videoID),
                !seenIDs.contains(videoID) {
                 let title = extractText(from: vr["title"]) ?? "YouTube Video"
                 let channel = extractText(from: vr["ownerText"]) ?? extractText(from: vr["longBylineText"]) ?? "YouTube"
@@ -476,11 +496,12 @@ public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
         let centerY = docY + height / 2.0
         let minX = centerX - rotW / 2.0
         let minY = centerY - rotH / 2.0
-        return CGRect(
-            x: max(0, minX - textContainerInset.width - padding),
-            y: max(0, minY - textContainerInset.height - padding),
-            width: rotW + padding * 2.0,
-            height: rotH + padding * 2.0
-        )
+        // Clamp the leading edges only: the trailing edges must not move when the object touches the
+        // left or top border, or text wraps too far away from it.
+        let x = max(0, minX - textContainerInset.width - padding)
+        let y = max(0, minY - textContainerInset.height - padding)
+        let right = minX + rotW - textContainerInset.width + padding
+        let bottom = minY + rotH - textContainerInset.height + padding
+        return CGRect(x: x, y: y, width: max(0, right - x), height: max(0, bottom - y))
     }
 }

@@ -14,7 +14,7 @@ public final class ShortcutRecorderState: ObservableObject {
     public func beginCapture(for action: OrbPaneShortcutAction, settingsStore: AppSettingsStore) {
         stopCapture()
         capturingAction = action
-        statusMessage = "Press a key combination with ⌘, ⇧, ⌥, or ⌃ (press Esc to cancel)…"
+        statusMessage = "Press a key combination with ⌘, ⌥, or ⌃ (press Esc to cancel)…"
 
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let targetAction = self.capturingAction else { return event }
@@ -32,8 +32,9 @@ public final class ShortcutRecorderState: ObservableObject {
             if event.modifierFlags.contains(.shift)   { mods.insert(.shift) }
             if event.modifierFlags.contains(.command) { mods.insert(.command) }
 
-            guard !mods.isEmpty else {
-                self.statusMessage = "Include at least one modifier key (⌘, ⇧, ⌥, or ⌃)."
+            // ⇧ alone is ordinary typing: a global "⇧A" would start a recording whenever a capital A is typed.
+            guard !mods.subtracting(.shift).isEmpty else {
+                self.statusMessage = "Include at least one of ⌘, ⌥, or ⌃ (⇧ alone is not enough)."
                 return nil
             }
 
@@ -75,6 +76,7 @@ public struct SettingsWindowView: View {
     @State private var pendingConsentPrompt: Bool = false
     @State private var draftKeys: [UUID: String] = [:]
     @State private var maxSlidesText: String = ""
+    @State private var keychainError: String?
 
     public init(
         settingsStore: AppSettingsStore,
@@ -192,10 +194,10 @@ public struct SettingsWindowView: View {
 
                     if pendingConsentPrompt && !settingsStore.settings.captionsConsentGranted {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Explicit Opt-In Consent Required (Apple Guideline 5.1.2(i))")
+                            Text("Send recorded audio to a third-party AI service?")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(palette.primaryText)
-                            Text("When AI Captions are enabled, OrbPane extracts the audio track after recording stops and sends it over HTTPS strictly to the third-party AI API provider(s) you configure below. Your API keys are stored only in macOS Keychain.")
+                            Text(CaptionConsentDisclosure.text(for: settingsStore.settings.captionKeySlots) + " Your API keys are stored only in macOS Keychain.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.primaryText)
                             HStack(spacing: 10) {
@@ -267,10 +269,13 @@ public struct SettingsWindowView: View {
                                 .frame(minWidth: 150, maxWidth: 220)
 
                                 SecureField("Paste API key (stored in macOS Keychain)", text: Binding(
-                                    get: { draftKeys[slot.id] ?? KeychainKeyStore.shared.readKey(for: slot.id) ?? "" },
+                                    // A saved key is never loaded back into the field; the masked preview shows that it exists.
+                                    get: { draftKeys[slot.id] ?? "" },
                                     set: { newVal in
                                         draftKeys[slot.id] = newVal
-                                        KeychainKeyStore.shared.saveKey(newVal, for: slot.id)
+                                        keychainError = KeychainKeyStore.shared.saveKey(newVal, for: slot.id)
+                                            ? nil
+                                            : "macOS Keychain did not accept this key, so it is not saved."
                                         let currentLabel = settingsStore.settings.captionKeySlots[idx].label
                                         let inferred = CaptionProviderKind.infer(
                                             fromAPIKey: newVal,
@@ -290,14 +295,28 @@ public struct SettingsWindowView: View {
                                     Text("Saved: \(preview)")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(palette.secondaryText)
+                                    MonochromeButton("Remove Key", isActive: false) {
+                                        KeychainKeyStore.shared.deleteKey(for: slot.id)
+                                        draftKeys[slot.id] = ""
+                                    }
                                 }
                             }
+
+                            Text("Audio and this key are sent to: \(slot.recipientDisclosure)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.primaryText)
                         }
                         .padding(12)
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .stroke(palette.borderColor, lineWidth: 1)
                         )
+                    }
+
+                    if let keychainError {
+                        Text(keychainError)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(palette.primaryText)
                     }
 
                     MonochromeButton("+ Add Fallback API Key", isActive: false) {
@@ -456,6 +475,12 @@ public struct HelpTopicWindowView: View {
                     .foregroundStyle(palette.primaryText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if topic == .privacyAndSecurity, let url = URL(string: "https://crispvanelabs.com/orbpane/privacy") {
+                    Link("Open Privacy Policy", destination: url)
+                }
+                if topic == .reportAConcern, let url = URL(string: "https://crispvanelabs.com/orbpane/support") {
+                    Link("Open Support Page", destination: url)
+                }
             }
             .padding(24)
         }
@@ -470,6 +495,13 @@ public struct AboutOrbPaneWindowView: View {
 
     public init() {}
 
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "Version \(version) (\(build))"
+    }
+
     public var body: some View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
 
@@ -477,7 +509,7 @@ public struct AboutOrbPaneWindowView: View {
             Text("OrbPane")
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(palette.primaryText)
-            Text("Version 0.1.0 (Feature 1)")
+            Text(versionText)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
             Text("Local-first, zero-PII macOS screen recorder by CrispVane Labs.")

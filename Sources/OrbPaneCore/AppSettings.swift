@@ -248,4 +248,51 @@ public struct AppSettings: Codable, Equatable, Sendable {
             : captionKeySlots
         self.shortcutMappings = shortcutMappings
     }
+
+    /// Field-tolerant decoding. A missing or unreadable field falls back to its own default instead of
+    /// failing the whole decode, which would silently reset every setting (and orphan BYOK Keychain
+    /// items) whenever a release adds a field. Routing through the memberwise initializer re-applies
+    /// all range clamps to persisted values.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
+        self.init(
+            appearanceMode: value(.appearanceMode, d.appearanceMode),
+            captureMode: value(.captureMode, d.captureMode),
+            customRegion: value(.customRegion, d.customRegion),
+            youtubeResolution: value(.youtubeResolution, d.youtubeResolution),
+            youtubeCodec: value(.youtubeCodec, d.youtubeCodec),
+            youtubeFrameRate: value(.youtubeFrameRate, d.youtubeFrameRate),
+            recordSystemAudio: value(.recordSystemAudio, d.recordSystemAudio),
+            recordMicrophone: value(.recordMicrophone, d.recordMicrophone),
+            virtualPointerEnabled: value(.virtualPointerEnabled, d.virtualPointerEnabled),
+            virtualPointerScale: value(.virtualPointerScale, d.virtualPointerScale),
+            virtualPointerColorHex: value(.virtualPointerColorHex, d.virtualPointerColorHex),
+            virtualPointerOutlineColorHex: value(.virtualPointerOutlineColorHex, d.virtualPointerOutlineColorHex),
+            virtualPointerClickRingColorHex: value(.virtualPointerClickRingColorHex, d.virtualPointerClickRingColorHex),
+            useTenSecondTimer: value(.useTenSecondTimer, d.useTenSecondTimer),
+            keystrokeHUDEnabled: value(.keystrokeHUDEnabled, d.keystrokeHUDEnabled),
+            keystrokeHUDFadeSeconds: value(.keystrokeHUDFadeSeconds, d.keystrokeHUDFadeSeconds),
+            pipEnabled: value(.pipEnabled, d.pipEnabled),
+            pipShape: value(.pipShape, d.pipShape),
+            pipBackgroundMode: value(.pipBackgroundMode, d.pipBackgroundMode),
+            pipSolidColorHex: value(.pipSolidColorHex, d.pipSolidColorHex),
+            pipNormalizedX: value(.pipNormalizedX, d.pipNormalizedX),
+            pipNormalizedY: value(.pipNormalizedY, d.pipNormalizedY),
+            pipNormalizedWidth: value(.pipNormalizedWidth, d.pipNormalizedWidth),
+            pipNormalizedHeight: value(.pipNormalizedHeight, d.pipNormalizedHeight),
+            pipIsCustomPositioned: value(.pipIsCustomPositioned, d.pipIsCustomPositioned),
+            canvasMode: value(.canvasMode, d.canvasMode),
+            textFontFamily: value(.textFontFamily, d.textFontFamily),
+            textFontColorHex: value(.textFontColorHex, d.textFontColorHex),
+            maxSlidesLimit: value(.maxSlidesLimit, d.maxSlidesLimit),
+            captionsEnabled: value(.captionsEnabled, d.captionsEnabled),
+            captionsConsentGranted: value(.captionsConsentGranted, d.captionsConsentGranted),
+            captionKeySlots: value(.captionKeySlots, d.captionKeySlots),
+            shortcutMappings: value(.shortcutMappings, d.shortcutMappings)
+        )
+    }
 }

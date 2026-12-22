@@ -68,6 +68,16 @@ public struct SlideDeckState: Equatable, Sendable {
         slides[selectedIndex]
     }
 
+    /// Number of slides that hold a backdrop now, derived from the deck so that it cannot drift.
+    public var backdropCount: Int {
+        slides.reduce(0) { $0 + ($1.backdropKind == .none ? 0 : 1) }
+    }
+
+    /// True when the current slide may receive a backdrop. Replacing its existing one is always allowed.
+    public func canPlaceBackdropOnCurrentSlide(limit: Int = CanvasSecurityLimits.maxObjectsPerFunction) -> Bool {
+        currentSlide.backdropKind != .none || CanvasSecurityLimits.canInsert(currentCount: backdropCount, limit: limit)
+    }
+
     /// Appends a new blank slide (capped at `maxLimit`, default 888) and selects it.
     @discardableResult
     public mutating func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) -> Bool {

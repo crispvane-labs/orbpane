@@ -8,8 +8,8 @@
     "component": {
       "type": "application",
       "name": "OrbPane",
-      "version": "0.1.0",
-      "purl": "pkg:swift/com.crispvanelabs/orbpane@0.1.0",
+      "version": "1.0.0",
+      "purl": "pkg:swift/com.crispvanelabs/orbpane@1.0.0",
       "supplier": {
         "name": "CrispVane Labs",
         "url": ["https://crispvanelabs.com/orbpane"]

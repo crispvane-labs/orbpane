@@ -17,6 +17,12 @@ OrbPane (`OrbPaneCore` and `OrbPaneApp`) has **zero third-party runtime Swift pa
 - `SwiftUI`
 - `UniformTypeIdentifiers`
 - `Vision`
+- `WebKit`
+- `Carbon` (HIToolbox, secure-input detection only)
+
+## Optional YouTube Search and Embeds
+
+When a user searches for or inserts a YouTube video in Studio Canvas, OrbPane loads content from YouTube (`www.youtube.com`, `www.youtube-nocookie.com`, `i.ytimg.com`). Use of YouTube is governed by the YouTube Terms of Service and the Google Privacy Policy.
 
 ## Optional User-Configured External APIs (BYOK AI Captions)
 

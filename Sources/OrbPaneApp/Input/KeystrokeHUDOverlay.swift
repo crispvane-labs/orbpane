@@ -8,7 +8,31 @@ public final class KeystrokeHUDOverlayController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<KeystrokeHUDOverlayView>?
 
+    private var isPinnedForCapture = false
+
     public init() {}
+
+    public var windowID: CGWindowID? {
+        guard let num = panel?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
+
+    /// Creates the panel and keeps it on screen, practically invisible, while a display is recorded.
+    /// The stream can then exclude it by window ID; otherwise the live badge is captured next to the
+    /// composited one and every shortcut appears twice in the video.
+    public func pinForCapture() {
+        isPinnedForCapture = true
+        if panel == nil {
+            update(tokens: [" "], opacity: 0.02)
+        }
+        panel?.alphaValue = 0.01
+        panel?.orderFrontRegardless()
+    }
+
+    public func unpinAfterCapture() {
+        isPinnedForCapture = false
+        hide()
+    }
 
     public func update(tokens: [String], opacity: Double) {
         guard !tokens.isEmpty, opacity > 0.01 else {
@@ -19,6 +43,7 @@ public final class KeystrokeHUDOverlayController {
         let view = KeystrokeHUDOverlayView(tokens: tokens, opacity: opacity)
         if let panel, let hostingView {
             hostingView.rootView = view
+            panel.alphaValue = 1
             let fitting = hostingView.fittingSize
             positionBottomCenter(panel: panel, size: CGSize(width: max(fitting.width, 120), height: max(fitting.height, 64)))
             if !panel.isVisible {
@@ -52,7 +77,11 @@ public final class KeystrokeHUDOverlayController {
     }
 
     public func hide() {
-        panel?.orderOut(nil)
+        if isPinnedForCapture {
+            panel?.alphaValue = 0.01
+        } else {
+            panel?.orderOut(nil)
+        }
     }
 
     private func positionBottomCenter(panel: NSPanel, size: CGSize) {

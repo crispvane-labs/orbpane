@@ -3,19 +3,6 @@ import SwiftUI
 import OrbPaneCore
 
 @MainActor
-public enum AppRelauncher {
-    /// Cleanly relaunches the current OrbPane.app bundle (e.g. after updating macOS Privacy / Input Monitoring permissions).
-    public static func relaunchCurrentApp() {
-        let bundlePath = Bundle.main.bundleURL.path
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", "sleep 0.6; /usr/bin/open -n \"\(bundlePath)\""]
-        try? proc.run()
-        NSApp.terminate(nil)
-    }
-}
-
-@MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsStore = AppSettingsStore()
     private let captureEngine = ScreenCaptureEngine()
@@ -30,6 +17,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        captureEngine.settingsStore = settingsStore
         applyAppearance(settingsStore.settings.appearanceMode)
         buildAlphabetizedMenuBar()
         installShortcutDispatchMonitors()
@@ -119,6 +107,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
+    }
+
+    /// Quitting (⌘Q, Dock, log out, restart) during a recording must save it first: an MP4 without its
+    /// final index cannot be played.
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if captureEngine.countdownSecondsRemaining != nil {
+            captureEngine.cancelCountdown()
+        }
+        guard captureEngine.needsFinalizationBeforeQuit else { return .terminateNow }
+        Task { @MainActor in
+            await captureEngine.finalizeForTermination()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -260,7 +262,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func resetAllDefaultsMenuItem(_ sender: NSMenuItem) {
+        let previousSlotIDs = settingsStore.settings.captionKeySlots.map(\.id)
         settingsStore.resetToDefaults()
+        // Delete Keychain items whose slot no longer exists, or they stay behind with no way to remove them.
+        let remainingSlotIDs = Set(settingsStore.settings.captionKeySlots.map(\.id))
+        for slotID in previousSlotIDs where !remainingSlotIDs.contains(slotID) {
+            KeychainKeyStore.shared.deleteKey(for: slotID)
+        }
         applyAppearance(settingsStore.settings.appearanceMode)
     }
 
