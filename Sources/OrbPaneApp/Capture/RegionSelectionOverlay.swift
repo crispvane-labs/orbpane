@@ -6,6 +6,7 @@ import OrbPaneCore
 public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var resizeHandlePanel: NSPanel?
+    private var moveHandlePanel: NSPanel?
     private var hiddenWindows: [NSWindow] = []
 
     public override init() {
@@ -92,11 +93,38 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         overlayPanel.makeKeyAndOrderFront(nil)
         self.panel = overlayPanel
 
-        // Companion "Resize symbol" (⤢) button positioned at the top-right corner OUTSIDE the Custom Region box
+        // Companion "Reposition" (4-way arrow) + "Resize" (⤢) buttons positioned side-by-side
+        // at the top-right corner OUTSIDE the Custom Region box without overlapping each other
         let handleSize = NSSize(width: 34, height: 34)
-        let handleOrigin = Self.resizeHandleOrigin(for: overlayPanel.frame, handleSize: handleSize, on: overlayPanel.screen ?? screen)
+        let origins = Self.outsideTopRightHandleOrigins(
+            for: overlayPanel.frame,
+            handleSize: handleSize,
+            on: overlayPanel.screen ?? screen
+        )
+
+        let movePanel = NSPanel(
+            contentRect: NSRect(origin: origins.moveOrigin, size: handleSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        movePanel.level = .statusBar
+        movePanel.isOpaque = false
+        movePanel.backgroundColor = .clear
+        movePanel.hasShadow = true
+        movePanel.sharingType = .none
+        movePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        movePanel.contentView = FirstMouseDragHandleView(
+            frame: NSRect(origin: .zero, size: handleSize),
+            badge: AnyView(CustomRegionRepositionSymbolBadge())
+        ) { [weak self] dx, dy in
+            self?.movePanelBy(deltaX: dx, deltaY: dy)
+        }
+        movePanel.orderFrontRegardless()
+        self.moveHandlePanel = movePanel
+
         let handlePanel = NSPanel(
-            contentRect: NSRect(origin: handleOrigin, size: handleSize),
+            contentRect: NSRect(origin: origins.resizeOrigin, size: handleSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -107,21 +135,29 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         handlePanel.hasShadow = true
         handlePanel.sharingType = .none
         handlePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let handleView = FirstMouseResizeHandleView(frame: NSRect(origin: .zero, size: handleSize)) { [weak self] dx, dy in
+        handlePanel.contentView = FirstMouseDragHandleView(
+            frame: NSRect(origin: .zero, size: handleSize),
+            badge: AnyView(CustomRegionResizeSymbolBadge())
+        ) { [weak self] dx, dy in
             self?.resizePanelBy(deltaX: dx, deltaY: dy)
         }
-        handlePanel.contentView = handleView
         handlePanel.orderFrontRegardless()
         self.resizeHandlePanel = handlePanel
     }
 
     public func windowDidMove(_ notification: Notification) {
-        syncResizeHandlePosition()
+        syncOutsideHandlePositions()
     }
 
     public func windowDidResize(_ notification: Notification) {
-        syncResizeHandlePosition()
+        syncOutsideHandlePositions()
+    }
+
+    private func movePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
+        guard let overlayPanel = panel else { return }
+        let nextOrigin = NSPoint(x: overlayPanel.frame.origin.x + deltaX, y: overlayPanel.frame.origin.y + deltaY)
+        overlayPanel.setFrameOrigin(nextOrigin)
+        syncOutsideHandlePositions()
     }
 
     private func resizePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
@@ -138,44 +174,68 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let nextH = min(max(minH, current.height + deltaY), maxH)
         let nextFrame = NSRect(origin: current.origin, size: NSSize(width: nextW, height: nextH))
         overlayPanel.setFrame(nextFrame, display: true)
-        syncResizeHandlePosition()
+        syncOutsideHandlePositions()
     }
 
-    private func syncResizeHandlePosition() {
-        guard let overlayPanel = panel, let handlePanel = resizeHandlePanel else { return }
-        let origin = Self.resizeHandleOrigin(
+    private func syncOutsideHandlePositions() {
+        guard let overlayPanel = panel else { return }
+        let handleSize = resizeHandlePanel?.frame.size ?? NSSize(width: 34, height: 34)
+        let origins = Self.outsideTopRightHandleOrigins(
             for: overlayPanel.frame,
-            handleSize: handlePanel.frame.size,
+            handleSize: handleSize,
             on: overlayPanel.screen ?? NSScreen.main ?? NSScreen.screens.first
         )
-        handlePanel.setFrameOrigin(origin)
+        moveHandlePanel?.setFrameOrigin(origins.moveOrigin)
+        resizeHandlePanel?.setFrameOrigin(origins.resizeOrigin)
     }
 
-    private static func resizeHandleOrigin(for boxFrame: NSRect, handleSize: NSSize, on screen: NSScreen?) -> CGPoint {
+    private static func outsideTopRightHandleOrigins(
+        for boxFrame: NSRect,
+        handleSize: NSSize,
+        on screen: NSScreen?
+    ) -> (moveOrigin: CGPoint, resizeOrigin: CGPoint) {
         let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let gap: CGFloat = 6
-        // Prefer directly outside the top-right corner (above & right) so it never overlaps any box controls
-        let rawX = boxFrame.maxX + gap
-        let rawY = boxFrame.maxY + gap
-        let x: CGFloat
-        if rawX + handleSize.width <= screenFrame.maxX {
-            x = rawX
-        } else {
-            x = min(max(screenFrame.minX, boxFrame.maxX - handleSize.width), screenFrame.maxX - handleSize.width)
+        let pairSpacing: CGFloat = 6
+        let totalPairWidth = handleSize.width * 2 + pairSpacing
+
+        // Prefer directly above the top-right corner outside the box: [Reposition] [Resize]
+        let aboveY = boxFrame.maxY + gap
+        if aboveY + handleSize.height <= screenFrame.maxY {
+            let rightEdge = min(boxFrame.maxX + gap + handleSize.width, screenFrame.maxX)
+            let startX = max(screenFrame.minX, rightEdge - totalPairWidth)
+            return (
+                moveOrigin: CGPoint(x: startX, y: aboveY),
+                resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: aboveY)
+            )
         }
-        let y: CGFloat
-        if rawY + handleSize.height <= screenFrame.maxY {
-            y = rawY
-        } else {
-            y = min(max(screenFrame.minY, boxFrame.maxY - handleSize.height), screenFrame.maxY - handleSize.height)
+
+        // If box touches top edge of screen, stack vertically immediately to the right of the top-right corner
+        let rightX = boxFrame.maxX + gap
+        if rightX + handleSize.width <= screenFrame.maxX {
+            let topY = min(screenFrame.maxY - handleSize.height, boxFrame.maxY - handleSize.height)
+            let lowerY = max(screenFrame.minY, topY - handleSize.height - pairSpacing)
+            return (
+                moveOrigin: CGPoint(x: rightX, y: topY),
+                resizeOrigin: CGPoint(x: rightX, y: lowerY)
+            )
         }
-        return CGPoint(x: x, y: y)
+
+        // Fallback: side-by-side cleanly clamped to visible screen top-right
+        let startX = max(screenFrame.minX, screenFrame.maxX - totalPairWidth)
+        let clampedY = max(screenFrame.minY, screenFrame.maxY - handleSize.height)
+        return (
+            moveOrigin: CGPoint(x: startX, y: clampedY),
+            resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: clampedY)
+        )
     }
 
     public func dismiss() {
         panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
+        moveHandlePanel?.orderOut(nil)
+        moveHandlePanel = nil
         resizeHandlePanel?.orderOut(nil)
         resizeHandlePanel = nil
     }
@@ -311,16 +371,16 @@ private struct RecordingRegionBorderView: View {
     }
 }
 
-/// First-mouse AppKit view for the outside top-right Custom Region resize handle (⤢)
+/// First-mouse AppKit view for the outside top-right Custom Region drag handles (Reposition & Resize)
 /// so dragging works immediately on the first click without activating OrbPane.
-private final class FirstMouseResizeHandleView: NSView {
+private final class FirstMouseDragHandleView: NSView {
     private let onDragDelta: (CGFloat, CGFloat) -> Void
     private var lastScreenPoint: NSPoint?
 
-    init(frame: NSRect, onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
+    init(frame: NSRect, badge: AnyView, onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
         self.onDragDelta = onDragDelta
         super.init(frame: frame)
-        let host = NSHostingView(rootView: CustomRegionResizeSymbolBadge())
+        let host = NSHostingView(rootView: badge)
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)
@@ -350,6 +410,23 @@ private final class FirstMouseResizeHandleView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         lastScreenPoint = nil
+    }
+}
+
+private struct CustomRegionRepositionSymbolBadge: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.black, lineWidth: 2.5))
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.black)
+        }
+        .frame(width: 30, height: 30)
+        .padding(2)
+        .background(Color.clear)
+        .help("Click and hold to reposition Custom Region box")
     }
 }
 
