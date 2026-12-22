@@ -76,6 +76,8 @@ public struct SettingsWindowView: View {
     @State private var pendingConsentPrompt: Bool = false
     @State private var draftKeys: [UUID: String] = [:]
     @State private var maxSlidesText: String = ""
+    @State private var maxFileSizeText: String = ""
+    @State private var maxDurationText: String = ""
     @State private var keychainError: String?
 
     public init(
@@ -132,6 +134,92 @@ public struct SettingsWindowView: View {
                     Text("Default countdown is fixed at 3 seconds to prevent audio/hardware startup delay. Enable 10 Seconds for a longer countdown.")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Recording Limits (Auto-Stop)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+
+                    HStack(spacing: 10) {
+                        Text("Max File Size:")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                            .frame(width: 150, alignment: .leading)
+
+                        TextField("0", text: $maxFileSizeText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                            .onAppear {
+                                let v = settingsStore.settings.maxRecordingFileSizeValue
+                                maxFileSizeText = v > 0 ? String(v) : ""
+                            }
+                            .onChange(of: maxFileSizeText) { _, newValue in
+                                let digitsOnly = newValue.filter(\.isNumber)
+                                if digitsOnly != newValue {
+                                    maxFileSizeText = digitsOnly
+                                }
+                                if digitsOnly.isEmpty {
+                                    settingsStore.settings.maxRecordingFileSizeValue = 0
+                                } else if let parsed = Int(digitsOnly) {
+                                    let clamped = min(max(0, parsed), 999_999)
+                                    settingsStore.settings.maxRecordingFileSizeValue = clamped
+                                    if String(clamped) != digitsOnly {
+                                        maxFileSizeText = String(clamped)
+                                    }
+                                }
+                            }
+
+                        Picker("", selection: Binding(
+                            get: { settingsStore.settings.maxRecordingFileSizeUnit },
+                            set: { settingsStore.settings.maxRecordingFileSizeUnit = $0 }
+                        )) {
+                            ForEach(RecordingFileSizeUnit.allCases) { unit in
+                                Text(unit.displayTitle).tag(unit)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 80)
+
+                        Text("(numbers only; 0 or blank = unlimited)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("Max Duration (min):")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                            .frame(width: 150, alignment: .leading)
+
+                        TextField("0", text: $maxDurationText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                            .onAppear {
+                                let v = settingsStore.settings.maxRecordingDurationMinutes
+                                maxDurationText = v > 0 ? String(v) : ""
+                            }
+                            .onChange(of: maxDurationText) { _, newValue in
+                                let digitsOnly = newValue.filter(\.isNumber)
+                                if digitsOnly != newValue {
+                                    maxDurationText = digitsOnly
+                                }
+                                if digitsOnly.isEmpty {
+                                    settingsStore.settings.maxRecordingDurationMinutes = 0
+                                } else if let parsed = Int(digitsOnly) {
+                                    let clamped = min(max(0, parsed), 1_440)
+                                    settingsStore.settings.maxRecordingDurationMinutes = clamped
+                                    if String(clamped) != digitsOnly {
+                                        maxDurationText = String(clamped)
+                                    }
+                                }
+                            }
+
+                        Text("minutes (numbers only; 0 or blank = unlimited)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {

@@ -1196,9 +1196,24 @@ public final class ScreenCaptureEngine: ObservableObject {
         // which freezes the recorded pointer and makes a counted clock fall behind.
         let elapsed = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let start = self.recordingStartedAt else { return }
+                guard let self, let start = self.recordingStartedAt, self.isRecording else { return }
                 let seconds = max(0, Int(Date().timeIntervalSince(start)))
                 if self.elapsedSeconds != seconds { self.elapsedSeconds = seconds }
+
+                let liveSettings = self.settingsStore?.settings ?? self.activeRecordingSettings
+                if let maxSecs = liveSettings?.maxRecordingDurationSeconds, seconds >= maxSecs {
+                    let mins = liveSettings?.maxRecordingDurationMinutes ?? (maxSecs / 60)
+                    await self.stopRecording(interruption: "Reached maximum recording duration (\(mins) min).")
+                    return
+                }
+                if let maxBytes = liveSettings?.maxRecordingFileSizeBytes,
+                   let writer = self.activeWriter,
+                   writer.currentStagedFileSizeBytes() >= maxBytes {
+                    let val = liveSettings?.maxRecordingFileSizeValue ?? 0
+                    let unit = liveSettings?.maxRecordingFileSizeUnit.displayTitle ?? "MB"
+                    await self.stopRecording(interruption: "Reached maximum recording file size (\(val) \(unit)).")
+                    return
+                }
             }
         }
         RunLoop.main.add(elapsed, forMode: .common)

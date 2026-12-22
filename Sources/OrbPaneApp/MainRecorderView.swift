@@ -50,6 +50,7 @@ public struct MainRecorderView: View {
         .frame(minWidth: 780, minHeight: 620)
         .task {
             await captureEngine.refreshSources()
+            await captureEngine.syncPiPVisibility(settingsStore: settingsStore)
         }
     }
 

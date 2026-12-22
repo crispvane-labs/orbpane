@@ -115,6 +115,27 @@ public enum PiPBackgroundMode: String, Codable, CaseIterable, Sendable, Identifi
     }
 }
 
+public enum RecordingFileSizeUnit: String, Codable, CaseIterable, Sendable, Identifiable {
+    case megabytes
+    case gigabytes
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .megabytes: return "MB"
+        case .gigabytes: return "GB"
+        }
+    }
+
+    public var bytesMultiplier: Int64 {
+        switch self {
+        case .megabytes: return 1_048_576
+        case .gigabytes: return 1_073_741_824
+        }
+    }
+}
+
 public enum CanvasMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case screenCapture
     case textMode
@@ -149,6 +170,21 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     /// Default recording countdown is fixed at 3 seconds; when true, uses 10 seconds.
     public var useTenSecondTimer: Bool
+
+    /// Optional recording auto-stop caps (`0` means unlimited).
+    public var maxRecordingFileSizeValue: Int
+    public var maxRecordingFileSizeUnit: RecordingFileSizeUnit
+    public var maxRecordingDurationMinutes: Int
+
+    public var maxRecordingFileSizeBytes: Int64? {
+        guard maxRecordingFileSizeValue > 0 else { return nil }
+        return Int64(maxRecordingFileSizeValue) * maxRecordingFileSizeUnit.bytesMultiplier
+    }
+
+    public var maxRecordingDurationSeconds: Int? {
+        guard maxRecordingDurationMinutes > 0 else { return nil }
+        return maxRecordingDurationMinutes * 60
+    }
 
     public var effectiveRecordingCountdownSeconds: Int {
         useTenSecondTimer ? RecordingStartTimer.tenSeconds.rawValue : RecordingStartTimer.defaultCountdownSeconds
@@ -192,6 +228,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         virtualPointerOutlineColorHex: String = NoteFontColorPresets.autoContrastToken,
         virtualPointerClickRingColorHex: String = "#FF3B30",
         useTenSecondTimer: Bool = false,
+        maxRecordingFileSizeValue: Int = 0,
+        maxRecordingFileSizeUnit: RecordingFileSizeUnit = .gigabytes,
+        maxRecordingDurationMinutes: Int = 0,
         keystrokeHUDEnabled: Bool = true,
         keystrokeHUDFadeSeconds: Double = 2.0,
         pipEnabled: Bool = true,
@@ -226,6 +265,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
         self.useTenSecondTimer = useTenSecondTimer
+        self.maxRecordingFileSizeValue = max(0, min(maxRecordingFileSizeValue, 999_999))
+        self.maxRecordingFileSizeUnit = maxRecordingFileSizeUnit
+        self.maxRecordingDurationMinutes = max(0, min(maxRecordingDurationMinutes, 1_440))
         self.keystrokeHUDEnabled = keystrokeHUDEnabled
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
         self.pipEnabled = pipEnabled
@@ -274,6 +316,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
             virtualPointerOutlineColorHex: value(.virtualPointerOutlineColorHex, d.virtualPointerOutlineColorHex),
             virtualPointerClickRingColorHex: value(.virtualPointerClickRingColorHex, d.virtualPointerClickRingColorHex),
             useTenSecondTimer: value(.useTenSecondTimer, d.useTenSecondTimer),
+            maxRecordingFileSizeValue: value(.maxRecordingFileSizeValue, d.maxRecordingFileSizeValue),
+            maxRecordingFileSizeUnit: value(.maxRecordingFileSizeUnit, d.maxRecordingFileSizeUnit),
+            maxRecordingDurationMinutes: value(.maxRecordingDurationMinutes, d.maxRecordingDurationMinutes),
             keystrokeHUDEnabled: value(.keystrokeHUDEnabled, d.keystrokeHUDEnabled),
             keystrokeHUDFadeSeconds: value(.keystrokeHUDFadeSeconds, d.keystrokeHUDFadeSeconds),
             pipEnabled: value(.pipEnabled, d.pipEnabled),

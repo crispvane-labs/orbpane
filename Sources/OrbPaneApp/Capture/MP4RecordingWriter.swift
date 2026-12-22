@@ -285,6 +285,15 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
     }
 
+    /// Returns the current size in bytes of the actively recording staged MP4 file.
+    public func currentStagedFileSizeBytes() -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: stagingOutputURL.path),
+              let size = attrs[.size] as? NSNumber else {
+            return 0
+        }
+        return size.int64Value
+    }
+
     /// Abandons a recording that never started and removes its partial file.
     public func cancel() {
         queue.async {

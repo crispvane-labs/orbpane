@@ -242,4 +242,25 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(excl.width, 120, accuracy: 0.5)
         XCTAssertEqual(excl.height, 220, accuracy: 0.5)
     }
+
+    func testRecordingFileSizeAndDurationLimitDefaultsAndConversion() throws {
+        let defaults = AppSettings()
+        XCTAssertTrue(defaults.pipEnabled)
+        XCTAssertNil(defaults.maxRecordingFileSizeBytes)
+        XCTAssertNil(defaults.maxRecordingDurationSeconds)
+
+        let mbCap = AppSettings(maxRecordingFileSizeValue: 250, maxRecordingFileSizeUnit: .megabytes, maxRecordingDurationMinutes: 15)
+        XCTAssertEqual(mbCap.maxRecordingFileSizeBytes, 250 * 1_048_576)
+        XCTAssertEqual(mbCap.maxRecordingDurationSeconds, 900)
+
+        let gbCap = AppSettings(maxRecordingFileSizeValue: 2, maxRecordingFileSizeUnit: .gigabytes, maxRecordingDurationMinutes: 60)
+        XCTAssertEqual(gbCap.maxRecordingFileSizeBytes, 2 * 1_073_741_824)
+        XCTAssertEqual(gbCap.maxRecordingDurationSeconds, 3_600)
+
+        let encoded = try JSONEncoder().encode(gbCap)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        XCTAssertEqual(decoded.maxRecordingFileSizeValue, 2)
+        XCTAssertEqual(decoded.maxRecordingFileSizeUnit, .gigabytes)
+        XCTAssertEqual(decoded.maxRecordingDurationMinutes, 60)
+    }
 }
