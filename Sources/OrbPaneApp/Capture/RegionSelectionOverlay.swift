@@ -3,11 +3,14 @@ import SwiftUI
 import OrbPaneCore
 
 @MainActor
-public final class RegionSelectionOverlayController {
+public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
+    private var resizeHandlePanel: NSPanel?
     private var hiddenWindows: [NSWindow] = []
 
-    public init() {}
+    public override init() {
+        super.init()
+    }
 
     public var isPresented: Bool { panel != nil }
 
@@ -85,13 +88,96 @@ public final class RegionSelectionOverlayController {
         )
 
         overlayPanel.contentView = NSHostingView(rootView: rootView)
+        overlayPanel.delegate = self
         overlayPanel.makeKeyAndOrderFront(nil)
         self.panel = overlayPanel
+
+        // Companion "Resize symbol" (⤢) button positioned at the top-right corner OUTSIDE the Custom Region box
+        let handleSize = NSSize(width: 34, height: 34)
+        let handleOrigin = Self.resizeHandleOrigin(for: overlayPanel.frame, handleSize: handleSize, on: overlayPanel.screen ?? screen)
+        let handlePanel = NSPanel(
+            contentRect: NSRect(origin: handleOrigin, size: handleSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        handlePanel.level = .statusBar
+        handlePanel.isOpaque = false
+        handlePanel.backgroundColor = .clear
+        handlePanel.hasShadow = true
+        handlePanel.sharingType = .none
+        handlePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let handleView = FirstMouseResizeHandleView(frame: NSRect(origin: .zero, size: handleSize)) { [weak self] dx, dy in
+            self?.resizePanelBy(deltaX: dx, deltaY: dy)
+        }
+        handlePanel.contentView = handleView
+        handlePanel.orderFrontRegardless()
+        self.resizeHandlePanel = handlePanel
+    }
+
+    public func windowDidMove(_ notification: Notification) {
+        syncResizeHandlePosition()
+    }
+
+    public func windowDidResize(_ notification: Notification) {
+        syncResizeHandlePosition()
+    }
+
+    private func resizePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
+        guard let overlayPanel = panel else { return }
+        let current = overlayPanel.frame
+        let screenFrame = (overlayPanel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // Anchor bottom-left corner so dragging top-right handle right/up enlarges and left/down shrinks
+        let minW: CGFloat = 280
+        let minH: CGFloat = 200
+        let maxW = max(minW, screenFrame.maxX - current.origin.x)
+        let maxH = max(minH, screenFrame.maxY - current.origin.y)
+        let nextW = min(max(minW, current.width + deltaX), maxW)
+        let nextH = min(max(minH, current.height + deltaY), maxH)
+        let nextFrame = NSRect(origin: current.origin, size: NSSize(width: nextW, height: nextH))
+        overlayPanel.setFrame(nextFrame, display: true)
+        syncResizeHandlePosition()
+    }
+
+    private func syncResizeHandlePosition() {
+        guard let overlayPanel = panel, let handlePanel = resizeHandlePanel else { return }
+        let origin = Self.resizeHandleOrigin(
+            for: overlayPanel.frame,
+            handleSize: handlePanel.frame.size,
+            on: overlayPanel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        )
+        handlePanel.setFrameOrigin(origin)
+    }
+
+    private static func resizeHandleOrigin(for boxFrame: NSRect, handleSize: NSSize, on screen: NSScreen?) -> CGPoint {
+        let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let gap: CGFloat = 6
+        // Prefer directly outside the top-right corner (above & right) so it never overlaps any box controls
+        let rawX = boxFrame.maxX + gap
+        let rawY = boxFrame.maxY + gap
+        let x: CGFloat
+        if rawX + handleSize.width <= screenFrame.maxX {
+            x = rawX
+        } else {
+            x = min(max(screenFrame.minX, boxFrame.maxX - handleSize.width), screenFrame.maxX - handleSize.width)
+        }
+        let y: CGFloat
+        if rawY + handleSize.height <= screenFrame.maxY {
+            y = rawY
+        } else {
+            y = min(max(screenFrame.minY, boxFrame.maxY - handleSize.height), screenFrame.maxY - handleSize.height)
+        }
+        return CGPoint(x: x, y: y)
     }
 
     public func dismiss() {
+        panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
+        resizeHandlePanel?.orderOut(nil)
+        resizeHandlePanel = nil
     }
 
     public func restoreHiddenWindows() {
@@ -215,12 +301,72 @@ private struct CustomRegionStopButtonView: View {
 private struct RecordingRegionBorderView: View {
     var body: some View {
         ZStack {
+            // Alternate black and white dotted lines for crisp visibility on both light and dark screens
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.black, style: StrokeStyle(lineWidth: 5))
+                .strokeBorder(Color.black, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 0))
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 10))
         }
         .background(Color.clear)
+    }
+}
+
+/// First-mouse AppKit view for the outside top-right Custom Region resize handle (⤢)
+/// so dragging works immediately on the first click without activating OrbPane.
+private final class FirstMouseResizeHandleView: NSView {
+    private let onDragDelta: (CGFloat, CGFloat) -> Void
+    private var lastScreenPoint: NSPoint?
+
+    init(frame: NSRect, onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
+        self.onDragDelta = onDragDelta
+        super.init(frame: frame)
+        let host = NSHostingView(rootView: CustomRegionResizeSymbolBadge())
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        lastScreenPoint = NSEvent.mouseLocation
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let now = NSEvent.mouseLocation
+        if let prev = lastScreenPoint {
+            let dx = now.x - prev.x
+            let dy = now.y - prev.y
+            if abs(dx) > 0.1 || abs(dy) > 0.1 {
+                onDragDelta(dx, dy)
+            }
+        }
+        lastScreenPoint = now
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        lastScreenPoint = nil
+    }
+}
+
+private struct CustomRegionResizeSymbolBadge: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.black, lineWidth: 2.5))
+            Text("⤢")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Color.black)
+        }
+        .frame(width: 30, height: 30)
+        .padding(2)
+        .background(Color.clear)
+        .help("Drag to resize Custom Region box")
     }
 }
 
@@ -321,15 +467,15 @@ private struct RegionFrameOverlayView: View {
 
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        palette.borderColor,
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 6])
-                    )
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.windowBackground.opacity(0.06))
-                    )
+                // Alternate black and white dotted lines for crisp visibility on both light and dark screens
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.windowBackground.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.black, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 0))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 10))
+                }
 
                 // Centered Custom Region controls
                 VStack(spacing: 8) {
