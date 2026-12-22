@@ -190,9 +190,11 @@ private struct StudioCanvasRootView: View {
     @State private var showTextConnectorsPopover: Bool = false
     @State private var showTextMediaPopover: Bool = false
     @State private var showTextShapesPopover: Bool = false
+    @State private var showClearCanvasPopover: Bool = false
     @State private var showSlideConnectorsPopover: Bool = false
     @State private var showSlideMediaPopover: Bool = false
     @State private var showSlideShapesPopover: Bool = false
+    @State private var showClearSlidePopover: Bool = false
     @State private var youtubeQueryInput: String = ""
     @State private var youtubeSearchResults: [YouTubeSearchResult] = []
     @State private var isSearchingYouTube: Bool = false
@@ -268,10 +270,12 @@ private struct StudioCanvasRootView: View {
                 // Row 2: Nested Action Buttons (All directly on ground zero of the window — no horizontal scrolling)
                 HStack(spacing: 8) {
                     if revealedToolbarMode == .textMode {
-                        if noteController.hasAnyNoteContent {
-                            MonochromeButton("Clear Note", isActive: false, minWidth: 112) {
-                                noteController.clearNote()
-                            }
+                        clearConfirmationPopoverButton(
+                            title: "Clear Canvas ⌄",
+                            isPresented: $showClearCanvasPopover,
+                            palette: palette
+                        ) {
+                            noteController.clearNote()
                         }
                         insertConnectorsPopoverButton(
                             isPresented: $showTextConnectorsPopover,
@@ -303,7 +307,11 @@ private struct StudioCanvasRootView: View {
                         MonochromeButton("Add Slide", isActive: false, minWidth: 112) {
                             mediaController.addSlide(maxLimit: settingsStore.settings.maxSlidesLimit)
                         }
-                        MonochromeButton("Clear Slide", isActive: false, minWidth: 112) {
+                        clearConfirmationPopoverButton(
+                            title: "Clear Slide ⌄",
+                            isPresented: $showClearSlidePopover,
+                            palette: palette
+                        ) {
                             mediaController.clearMedia(resetCount: true)
                         }
                         MonochromeButton("Delete Slide", isActive: false, minWidth: 112) {
@@ -621,6 +629,27 @@ private struct StudioCanvasRootView: View {
                 pipEngine.syncConfig(from: settingsStore.settings)
                 await pipEngine.start()
             }
+        }
+    }
+
+    private func clearConfirmationPopoverButton(
+        title: String,
+        isPresented: Binding<Bool>,
+        palette: MonochromePalette,
+        onConfirm: @escaping () -> Void
+    ) -> some View {
+        MonochromeButton(title, isActive: isPresented.wrappedValue, minWidth: 124) {
+            isPresented.wrappedValue.toggle()
+        }
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                MonochromeButton("Confirm to Clear", isActive: false, minWidth: 156) {
+                    isPresented.wrappedValue = false
+                    onConfirm()
+                }
+            }
+            .padding(10)
+            .background(palette.windowBackground)
         }
     }
 
