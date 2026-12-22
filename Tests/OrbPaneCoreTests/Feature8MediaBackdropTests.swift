@@ -263,4 +263,28 @@ final class Feature8MediaBackdropTests: XCTestCase {
         XCTAssertEqual(decoded.maxRecordingFileSizeUnit, .gigabytes)
         XCTAssertEqual(decoded.maxRecordingDurationMinutes, 60)
     }
+
+    func testShiftedNumberShortcutsFormatUnshiftedDigitsNotSymbols() {
+        // macOS NSEvent.charactersIgnoringModifiers returns "$" for ⌘⇧4 and "&" for ⌘⇧7
+        let cmdShift4 = KeystrokeFormatter.formatTokens(
+            keyCode: 21,
+            charactersIgnoringModifiers: "$",
+            modifiers: [.command, .shift]
+        )
+        XCTAssertEqual(cmdShift4, ["⇧", "⌘", "4"])
+
+        let cmdShift7 = KeystrokeFormatter.formatTokens(
+            keyCode: 26,
+            charactersIgnoringModifiers: "&",
+            modifiers: [.command, .shift]
+        )
+        XCTAssertEqual(cmdShift7, ["⇧", "⌘", "7"])
+
+        let cmdShift1 = KeystrokeFormatter.formatTokens(
+            keyCode: 18,
+            charactersIgnoringModifiers: "!",
+            modifiers: [.command, .shift]
+        )
+        XCTAssertEqual(cmdShift1, ["⇧", "⌘", "1"])
+    }
 }

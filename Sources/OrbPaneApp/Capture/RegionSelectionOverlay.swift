@@ -106,10 +106,11 @@ public final class RegionSelectionOverlayController {
 }
 
 /// Click-through, uncaptured dotted boundary frame displayed during live Custom Region recording
-/// so the user always sees exact recording boundaries without polluting the recorded video.
+/// together with an uncaptured "Stop Recording" button positioned at the top-right corner outside the box.
 @MainActor
 public final class RecordingRegionBorderOverlayController {
     private var panel: NSPanel?
+    private var stopButtonPanel: NSPanel?
 
     public init() {}
 
@@ -118,7 +119,12 @@ public final class RecordingRegionBorderOverlayController {
         return CGWindowID(num)
     }
 
-    public func show(globalAppKitRect: CGRect) {
+    public var stopButtonWindowID: CGWindowID? {
+        guard let num = stopButtonPanel?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
+
+    public func show(globalAppKitRect: CGRect, onStopRecording: @escaping @MainActor () -> Void) {
         hide()
         let insetFrame = globalAppKitRect.insetBy(dx: -3, dy: -3)
         let borderPanel = NSPanel(
@@ -132,15 +138,71 @@ public final class RecordingRegionBorderOverlayController {
         borderPanel.backgroundColor = .clear
         borderPanel.hasShadow = false
         borderPanel.ignoresMouseEvents = true
+        borderPanel.sharingType = .none
         borderPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         borderPanel.contentView = NSHostingView(rootView: RecordingRegionBorderView())
         borderPanel.orderFrontRegardless()
         self.panel = borderPanel
+
+        // Place the uncaptured "Stop Recording" button at the top-right corner OUTSIDE the custom region box
+        let btnSize = NSSize(width: 146, height: 38)
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.intersects(globalAppKitRect) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let gap: CGFloat = 8
+        let aboveY = insetFrame.maxY + gap
+        let btnOrigin: CGPoint
+        if aboveY + btnSize.height <= screenFrame.maxY {
+            // Directly above the top-right corner of the box
+            let x = min(max(screenFrame.minX, insetFrame.maxX - btnSize.width), screenFrame.maxX - btnSize.width)
+            btnOrigin = CGPoint(x: x, y: aboveY)
+        } else if insetFrame.maxX + gap + btnSize.width <= screenFrame.maxX {
+            // Immediately to the right of the top-right corner if box touches the top of the screen
+            let y = min(max(screenFrame.minY, insetFrame.maxY - btnSize.height), screenFrame.maxY - btnSize.height)
+            btnOrigin = CGPoint(x: insetFrame.maxX + gap, y: y)
+        } else {
+            // Fallback: immediately below the top-right edge clamped inside visible screen
+            let x = min(max(screenFrame.minX, insetFrame.maxX - btnSize.width), screenFrame.maxX - btnSize.width)
+            let y = max(screenFrame.minY, min(screenFrame.maxY - btnSize.height, insetFrame.minY - gap - btnSize.height))
+            btnOrigin = CGPoint(x: x, y: y)
+        }
+
+        let btnPanel = NSPanel(
+            contentRect: NSRect(origin: btnOrigin, size: btnSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        btnPanel.level = .statusBar
+        btnPanel.isOpaque = false
+        btnPanel.backgroundColor = .clear
+        btnPanel.hasShadow = true
+        btnPanel.ignoresMouseEvents = false
+        btnPanel.sharingType = .none
+        btnPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        btnPanel.contentView = NSHostingView(rootView: CustomRegionStopButtonView(onStop: onStopRecording))
+        btnPanel.orderFrontRegardless()
+        self.stopButtonPanel = btnPanel
     }
 
     public func hide() {
         panel?.orderOut(nil)
         panel = nil
+        stopButtonPanel?.orderOut(nil)
+        stopButtonPanel = nil
+    }
+}
+
+private struct CustomRegionStopButtonView: View {
+    let onStop: @MainActor () -> Void
+
+    var body: some View {
+        MonochromeButton("Stop Recording", isActive: true, minWidth: 140) {
+            onStop()
+        }
+        .padding(2)
+        .background(Color.clear)
     }
 }
 

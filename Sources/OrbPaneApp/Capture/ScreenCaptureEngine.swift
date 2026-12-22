@@ -536,6 +536,9 @@ public final class ScreenCaptureEngine: ObservableObject {
     }
 
     public func openRegionSelector(settingsStore: AppSettingsStore) {
+        // Hide the standalone floating PiP window (without stopping the camera) so ONLY the single
+        // interactive PiP bubble inside the Custom Region box is shown.
+        hideFloatingPiPWindowOnly()
         regionOverlay.present(
             initialNormalized: settingsStore.settings.customRegion,
             pipEngine: pipEngine,
@@ -747,8 +750,12 @@ public final class ScreenCaptureEngine: ObservableObject {
                         width: sourceRect.width,
                         height: sourceRect.height
                     )
-                    // Show dotted boundary box around the custom region on the target display during live recording
-                    recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect)
+                    // Show dotted boundary box + outside top-right Stop Recording button during live recording
+                    recordingRegionBorderOverlay.show(globalAppKitRect: captureGlobalRect) { [weak self] in
+                        Task { @MainActor [weak self] in
+                            await self?.stopRecording()
+                        }
+                    }
                     // Also show live PiP bubble inside the custom region if enabled (excluded from SCStream so .mp4 has 1 clean PiP)
                     if settings.pipEnabled {
                         if !pipEngine.isRunning {
@@ -1044,6 +1051,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         let ownOverlayIDs = Set([
             pipWindowController.windowID,
             recordingRegionBorderOverlay.windowID,
+            recordingRegionBorderOverlay.stopButtonWindowID,
             keystrokeOverlay.windowID,
             countdownOverlay.windowID
         ].compactMap { $0 })

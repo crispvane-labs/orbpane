@@ -80,8 +80,15 @@ public struct MainRecorderView: View {
                     Task { await captureEngine.stopRecording() }
                 }
             } else {
-                MonochromeButton("Start Recording", isActive: false) {
-                    Task { await captureEngine.startRecording(settings: settingsStore.settings) }
+                HStack(spacing: 10) {
+                    if captureEngine.lastRecordedURL != nil {
+                        MonochromeButton("Reveal Last Recorded File", isActive: false) {
+                            captureEngine.revealLastRecordingInFinder()
+                        }
+                    }
+                    MonochromeButton("Start Recording", isActive: false) {
+                        Task { await captureEngine.startRecording(settings: settingsStore.settings) }
+                    }
                 }
             }
         }
@@ -177,7 +184,6 @@ public struct MainRecorderView: View {
                         ) {
                             settingsStore.settings.captureMode = mode
                             if mode == .customRegion {
-                                captureEngine.hidePiPBubble()
                                 captureEngine.openRegionSelector(settingsStore: settingsStore)
                             } else if settingsStore.settings.pipEnabled {
                                 Task { await captureEngine.showPiPBubble(settingsStore: settingsStore) }
