@@ -83,6 +83,10 @@ public final class MediaBackdropController: ObservableObject {
         slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .shape = $0.kind { return true }; return false }.count
     }
 
+    private var totalEmbeddedDrawingCount: Int {
+        slideDeck.slides.flatMap(\.embeddedObjects).filter { if case .drawing = $0.kind { return true }; return false }.count
+    }
+
     // MARK: - Google Slides–Style Deck Management
 
     public func addSlide(maxLimit: Int = CanvasSecurityLimits.defaultMaxSlidesLimit) {
@@ -468,6 +472,49 @@ public final class MediaBackdropController: ObservableObject {
         updated.append(obj)
         slideDeck.updateCurrentEmbeddedObjects(updated)
         limitNotice = nil
+    }
+
+    public func insertDrawingOnCurrentSlide() {
+        guard CanvasSecurityLimits.canInsert(currentCount: totalEmbeddedDrawingCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) drawings allowed."
+            return
+        }
+        let count = currentSlideEmbeddedObjects.count
+        let obj = CanvasEmbeddedObject(
+            kind: .drawing(CanvasDrawingData()),
+            docX: 56 + CGFloat(count % 4) * 28,
+            docY: 80 + CGFloat(count % 4) * 24,
+            width: 440,
+            height: 300
+        )
+        var updated = currentSlideEmbeddedObjects
+        updated.append(obj)
+        slideDeck.updateCurrentEmbeddedObjects(updated)
+        limitNotice = nil
+    }
+
+    public func updateSlideDrawing(id: UUID, data: CanvasDrawingData) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        if case .drawing = updated[idx].kind {
+            updated[idx].kind = .drawing(data)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
+        }
+    }
+
+    public func setSlideDrawingFrameVisible(id: UUID, visible: Bool) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        if case .drawing(var data) = updated[idx].kind {
+            data.isFrameVisible = visible
+            updated[idx].kind = .drawing(data)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
+        }
+    }
+
+    public func reorderSlideObject(id: UUID, action: CanvasLayerOrderAction) {
+        let reordered = CanvasLayerOrderMath.reorder(currentSlideEmbeddedObjects, id: id, action: action)
+        slideDeck.updateCurrentEmbeddedObjects(reordered)
     }
 
     public func updateSlideObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {

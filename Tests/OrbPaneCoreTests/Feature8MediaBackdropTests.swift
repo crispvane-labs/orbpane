@@ -178,4 +178,41 @@ final class Feature8MediaBackdropTests: XCTestCase {
         let decodedLabeled = try JSONDecoder().decode(CaptionAPIKeySlot.self, from: encoded)
         XCTAssertEqual(decodedLabeled.label, "Personal Gemini Free")
     }
+
+    func testDrawingDataDefaultsAndLayerOrderReordering() {
+        var drawing = CanvasDrawingData()
+        XCTAssertTrue(drawing.isFrameVisible)
+        XCTAssertTrue(drawing.strokes.isEmpty)
+
+        let stroke = CanvasDrawingStroke(
+            points: [CanvasDrawingPoint(x: 0.1, y: 0.2), CanvasDrawingPoint(x: 0.8, y: 0.9)],
+            lineWidth: 5.0,
+            colorHex: "#FF3B30"
+        )
+        drawing.strokes.append(stroke)
+        drawing.isFrameVisible = false
+        XCTAssertEqual(drawing.strokes.count, 1)
+        XCTAssertFalse(drawing.isFrameVisible)
+
+        let objA = CanvasEmbeddedObject(kind: .line)
+        let objB = CanvasEmbeddedObject(kind: .drawing(drawing))
+        let objC = CanvasEmbeddedObject(kind: .textbox(text: "Top"))
+        let initial = [objA, objB, objC]
+
+        // Send to Frontmost: B -> [A, C, B]
+        let front = CanvasLayerOrderMath.reorder(initial, id: objB.id, action: .sendToFrontmost)
+        XCTAssertEqual(front.map(\.id), [objA.id, objC.id, objB.id])
+
+        // Bring to Bottom: B from [A, C, B] -> [B, A, C]
+        let bottom = CanvasLayerOrderMath.reorder(front, id: objB.id, action: .bringToBottom)
+        XCTAssertEqual(bottom.map(\.id), [objB.id, objA.id, objC.id])
+
+        // One Step Forward: B from [B, A, C] -> [A, B, C]
+        let stepFwd = CanvasLayerOrderMath.reorder(bottom, id: objB.id, action: .oneStepForward)
+        XCTAssertEqual(stepFwd.map(\.id), [objA.id, objB.id, objC.id])
+
+        // One Step Backwards: B from [A, B, C] -> [B, A, C]
+        let stepBack = CanvasLayerOrderMath.reorder(stepFwd, id: objB.id, action: .oneStepBackwards)
+        XCTAssertEqual(stepBack.map(\.id), [objB.id, objA.id, objC.id])
+    }
 }

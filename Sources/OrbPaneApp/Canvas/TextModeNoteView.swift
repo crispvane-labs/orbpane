@@ -47,6 +47,10 @@ public final class NoteCanvasController: ObservableObject {
         embeddedObjects.filter { if case .shape = $0.kind { return true }; return false }.count
     }
 
+    public var embeddedDrawingCount: Int {
+        embeddedObjects.filter { if case .drawing = $0.kind { return true }; return false }.count
+    }
+
     /// High-resolution Lanczos-upscaled NSImages cached by object ID
     public var highResImages: [UUID: NSImage] = [:]
     /// Live AVPlayers for embedded local videos cached by object ID
@@ -243,6 +247,42 @@ public final class NoteCanvasController: ObservableObject {
         embeddedObjects.append(obj)
         limitNotice = nil
         refreshExclusionAndFont?()
+    }
+
+    public func insertDrawing() {
+        guard CanvasSecurityLimits.canInsert(currentCount: embeddedDrawingCount) else {
+            limitNotice = "Security limit reached: maximum \(CanvasSecurityLimits.maxObjectsPerFunction) drawings allowed."
+            return
+        }
+        let obj = CanvasEmbeddedObject(
+            kind: .drawing(CanvasDrawingData()),
+            docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
+            docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
+            width: 440,
+            height: 300
+        )
+        embeddedObjects.append(obj)
+        limitNotice = nil
+        refreshExclusionAndFont?()
+    }
+
+    public func updateDrawing(id: UUID, data: CanvasDrawingData) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .drawing = embeddedObjects[idx].kind {
+            embeddedObjects[idx].kind = .drawing(data)
+        }
+    }
+
+    public func setDrawingFrameVisible(id: UUID, visible: Bool) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .drawing(var data) = embeddedObjects[idx].kind {
+            data.isFrameVisible = visible
+            embeddedObjects[idx].kind = .drawing(data)
+        }
+    }
+
+    public func reorderObject(id: UUID, action: CanvasLayerOrderAction) {
+        embeddedObjects = CanvasLayerOrderMath.reorder(embeddedObjects, id: id, action: action)
     }
 
     public func updateObjectFrame(id: UUID, docX: CGFloat, docY: CGFloat, width: CGFloat, height: CGFloat) {

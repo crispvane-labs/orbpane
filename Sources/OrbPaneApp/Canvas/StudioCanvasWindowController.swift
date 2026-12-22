@@ -284,6 +284,7 @@ private struct StudioCanvasRootView: View {
                             includeBackdrop: false,
                             palette: palette,
                             onInsertBackdrop: {},
+                            onInsertDrawing: { noteController.insertDrawing() },
                             onInsertImage: { noteController.insertImageFromPanel() },
                             onInsertVideo: { noteController.insertVideoFromPanel() },
                             onInsertYouTube: {
@@ -319,6 +320,7 @@ private struct StudioCanvasRootView: View {
                             includeBackdrop: true,
                             palette: palette,
                             onInsertBackdrop: { mediaController.insertAnyBackdropMediaFromPanel() },
+                            onInsertDrawing: { mediaController.insertDrawingOnCurrentSlide() },
                             onInsertImage: { mediaController.insertEmbeddedImageOnCurrentSlide() },
                             onInsertVideo: { mediaController.insertEmbeddedVideoOnCurrentSlide() },
                             onInsertYouTube: {
@@ -483,6 +485,15 @@ private struct StudioCanvasRootView: View {
                                         onUpdateTextbox: { newText in
                                             mediaController.updateSlideTextboxContent(id: obj.id, text: newText)
                                         },
+                                        onUpdateDrawing: { newData in
+                                            mediaController.updateSlideDrawing(id: obj.id, data: newData)
+                                        },
+                                        onSetDrawingFrameVisible: { visible in
+                                            mediaController.setSlideDrawingFrameVisible(id: obj.id, visible: visible)
+                                        },
+                                        onReorderLayer: { action in
+                                            mediaController.reorderSlideObject(id: obj.id, action: action)
+                                        },
                                         onRemove: {
                                             mediaController.removeSlideObject(id: obj.id)
                                         },
@@ -523,6 +534,15 @@ private struct StudioCanvasRootView: View {
                                 },
                                 onUpdateTextbox: { newText in
                                     noteController.updateTextboxContent(id: obj.id, text: newText)
+                                },
+                                onUpdateDrawing: { newData in
+                                    noteController.updateDrawing(id: obj.id, data: newData)
+                                },
+                                onSetDrawingFrameVisible: { visible in
+                                    noteController.setDrawingFrameVisible(id: obj.id, visible: visible)
+                                },
+                                onReorderLayer: { action in
+                                    noteController.reorderObject(id: obj.id, action: action)
                                 },
                                 onRemove: {
                                     noteController.removeObject(id: obj.id)
@@ -638,6 +658,7 @@ private struct StudioCanvasRootView: View {
         includeBackdrop: Bool,
         palette: MonochromePalette,
         onInsertBackdrop: @escaping () -> Void,
+        onInsertDrawing: @escaping () -> Void,
         onInsertImage: @escaping () -> Void,
         onInsertVideo: @escaping () -> Void,
         onInsertYouTube: @escaping () -> Void
@@ -652,6 +673,10 @@ private struct StudioCanvasRootView: View {
                         isPresented.wrappedValue = false
                         onInsertBackdrop()
                     }
+                }
+                MonochromeButton("Insert Drawing", isActive: false, minWidth: 164) {
+                    isPresented.wrappedValue = false
+                    onInsertDrawing()
                 }
                 MonochromeButton("Insert Image", isActive: false, minWidth: 164) {
                     isPresented.wrappedValue = false
@@ -1024,6 +1049,9 @@ private struct DraggableEmbeddedObjectView: View {
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
     let onUpdateRotation: (Double) -> Void
     let onUpdateTextbox: (String) -> Void
+    let onUpdateDrawing: (CanvasDrawingData) -> Void
+    let onSetDrawingFrameVisible: (Bool) -> Void
+    let onReorderLayer: (CanvasLayerOrderAction) -> Void
     let onRemove: () -> Void
     let fontFamilyRaw: String
     let fontColorHex: String
@@ -1042,25 +1070,36 @@ private struct DraggableEmbeddedObjectView: View {
     private var preservesAspectRatioOnResize: Bool {
         switch object.kind {
         case .image, .video, .youtube: return true
-        case .shape, .arrow, .line, .textbox: return false
+        case .shape, .arrow, .line, .textbox, .drawing: return false
         }
+    }
+
+    private var isFramedDrawing: Bool {
+        if case .drawing(let data) = object.kind {
+            return data.isFrameVisible
+        }
+        return false
+    }
+
+    private var isDrawingObject: Bool {
+        if case .drawing = object.kind { return true }
+        return false
     }
 
     var body: some View {
         let screenY = object.docY - scrollOffsetY
         let centerX = object.docX + object.width / 2.0
         let centerY = screenY + object.height / 2.0
-        let showControls = !isRecording && (isHovered || dragStartDocX != nil || resizeStartW != nil || rotateStartAngle != nil)
+        let showControls = !isRecording && (isFramedDrawing || isHovered || dragStartDocX != nil || resizeStartW != nil || rotateStartAngle != nil)
 
         ZStack(alignment: .bottomTrailing) {
-            // Pure frameless rendering for ALL embedded objects:
-            // zero outer background, zero header bar, zero rectangular border.
+            // Pure frameless rendering for embedded objects, except Drawing when its framed window is visible
             mediaBody
                 .frame(width: object.width, height: object.height)
                 .background(Color.clear)
 
-            // Top-left hover drag handle (ensures YouTube, Video, and Textbox objects can always be repositioned effortlessly)
-            if showControls {
+            // Top-left hover drag handle (non-framed objects only; framed Drawing uses its header bar to drag)
+            if showControls && !isFramedDrawing {
                 Circle()
                     .fill(palette.buttonBackground)
                     .overlay(Circle().stroke(palette.buttonForeground, lineWidth: 1.5))
@@ -1099,8 +1138,8 @@ private struct DraggableEmbeddedObjectView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
 
-            // Top-right delete button (hover-only, hidden during recording)
-            if showControls {
+            // Top-right delete button (non-framed objects only; framed Drawing has its own header close button)
+            if showControls && !isFramedDrawing {
                 Button {
                     onRemove()
                 } label: {
@@ -1194,6 +1233,20 @@ private struct DraggableEmbeddedObjectView: View {
             }
         }
         .frame(width: object.width, height: object.height)
+        .contentShape(Rectangle())
+        .contextMenu {
+            ForEach(CanvasLayerOrderAction.allCases) { layerAction in
+                Button(layerAction.displayTitle) {
+                    onReorderLayer(layerAction)
+                }
+            }
+            if isDrawingObject {
+                Divider()
+                Button("Show Framed Window") {
+                    onSetDrawingFrameVisible(true)
+                }
+            }
+        }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -1210,6 +1263,7 @@ private struct DraggableEmbeddedObjectView: View {
         case .line: return "Drag Line"
         case .arrow(let style): return "Drag \(style.displayTitle)"
         case .shape(let kind, _): return "Drag \(kind.displayTitle)"
+        case .drawing: return "Drawing"
         }
     }
 
@@ -1272,6 +1326,16 @@ private struct DraggableEmbeddedObjectView: View {
                 .frame(width: cavity.width, height: cavity.height)
                 .offset(x: cavity.origin.x, y: cavity.origin.y)
             }
+        case .drawing(let drawingData):
+            CanvasDrawingWindowView(
+                drawingData: drawingData,
+                isRecording: isRecording,
+                palette: palette,
+                moveGesture: moveGesture,
+                onUpdateDrawing: onUpdateDrawing,
+                onHideFrame: { onSetDrawingFrameVisible(false) },
+                onRemove: onRemove
+            )
         }
     }
 
@@ -1475,5 +1539,260 @@ private struct YouTubeEmbedWebView: NSViewRepresentable {
             }
             decisionHandler(.allow)
         }
+    }
+}
+
+/// Interactive drawing object supporting mouse cursor, trackpad, Apple Pencil, Samsung S Pen,
+/// and touch pointer drawing. Opens as a framed monochrome box window with a header button
+/// to hide the background and framed border, leaving only the drawing strokes.
+private struct CanvasDrawingWindowView<MoveGesture: Gesture>: View {
+    let drawingData: CanvasDrawingData
+    let isRecording: Bool
+    let palette: MonochromePalette
+    let moveGesture: MoveGesture
+    let onUpdateDrawing: (CanvasDrawingData) -> Void
+    let onHideFrame: () -> Void
+    let onRemove: () -> Void
+
+    @State private var activeStrokePoints: [CanvasDrawingPoint] = []
+
+    private var colorSwatches: [(label: String, hex: String)] {
+        [
+            ("Auto", ""),
+            ("Red", "#FF3B30"),
+            ("Blue", "#007AFF"),
+            ("Green", "#34C759"),
+            ("Yellow", "#FFCC00")
+        ]
+    }
+
+    var body: some View {
+        if drawingData.isFrameVisible {
+            VStack(spacing: 0) {
+                // Framed box window header: drag to reposition + drawing tools + Hide Frame button + close
+                HStack(spacing: 6) {
+                    Text("Drawing")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    // Compact ink colour swatches
+                    HStack(spacing: 4) {
+                        ForEach(colorSwatches, id: \.hex) { swatch in
+                            let isSelected = drawingData.activeColorHex.caseInsensitiveCompare(swatch.hex) == .orderedSame
+                            let swatchColor = resolvedColor(for: swatch.hex)
+                            Button {
+                                var next = drawingData
+                                next.activeColorHex = swatch.hex
+                                onUpdateDrawing(next)
+                            } label: {
+                                Circle()
+                                    .fill(swatchColor)
+                                    .frame(width: 12, height: 12)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(palette.borderColor, lineWidth: isSelected ? 2.0 : 0.8)
+                                            .padding(-1.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help("Ink: \(swatch.label)")
+                        }
+                    }
+
+                    if !drawingData.strokes.isEmpty {
+                        Button("Undo") {
+                            var next = drawingData
+                            _ = next.strokes.popLast()
+                            onUpdateDrawing(next)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.buttonBackground))
+
+                        Button("Clear") {
+                            var next = drawingData
+                            next.strokes.removeAll()
+                            onUpdateDrawing(next)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.buttonForeground)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.buttonBackground))
+                    }
+
+                    Button("Hide Frame") {
+                        onHideFrame()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.buttonForeground)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.buttonBackground))
+                    .help("Hide the background and framed window border, leaving only the drawing")
+
+                    Button {
+                        onRemove()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                                .frame(width: 18, height: 18)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Delete drawing")
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(palette.windowBackground)
+                .overlay(Rectangle().frame(height: 1).foregroundStyle(palette.borderColor), alignment: .bottom)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
+
+                // Interactive drawing pad accepting mouse, trackpad, Apple Pencil, S Pen, and touch pointer input
+                drawingSurface(interactive: true)
+                    .background(palette.windowBackground)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(palette.borderColor, lineWidth: 2)
+            )
+        } else {
+            // Frameless mode: zero background, zero header, zero border — only the drawing strokes
+            drawingSurface(interactive: false)
+                .background(Color.clear)
+                .contentShape(Rectangle())
+                .highPriorityGesture(moveGesture)
+        }
+    }
+
+    private func drawingSurface(interactive: Bool) -> some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                Canvas { context, canvasSize in
+                    for stroke in drawingData.strokes {
+                        drawStroke(
+                            points: stroke.points,
+                            lineWidth: stroke.lineWidth,
+                            color: resolvedColor(for: stroke.colorHex),
+                            in: &context,
+                            size: canvasSize
+                        )
+                    }
+                    if !activeStrokePoints.isEmpty {
+                        drawStroke(
+                            points: activeStrokePoints,
+                            lineWidth: drawingData.activeLineWidth,
+                            color: resolvedColor(for: drawingData.activeColorHex),
+                            in: &context,
+                            size: canvasSize
+                        )
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard interactive else { return }
+                        let nx = value.location.x / max(size.width, 1)
+                        let ny = value.location.y / max(size.height, 1)
+                        let pt = CanvasDrawingPoint(x: nx, y: ny)
+                        if let last = activeStrokePoints.last {
+                            let dx = (pt.x - last.x) * size.width
+                            let dy = (pt.y - last.y) * size.height
+                            if dx * dx + dy * dy < 1.5 { return }
+                        }
+                        activeStrokePoints.append(pt)
+                    }
+                    .onEnded { value in
+                        guard interactive else { return }
+                        let nx = value.location.x / max(size.width, 1)
+                        let ny = value.location.y / max(size.height, 1)
+                        var pts = activeStrokePoints
+                        let endPt = CanvasDrawingPoint(x: nx, y: ny)
+                        if pts.isEmpty {
+                            pts.append(endPt)
+                        } else if pts.last != endPt {
+                            pts.append(endPt)
+                        }
+                        activeStrokePoints = []
+                        var next = drawingData
+                        next.strokes.append(
+                            CanvasDrawingStroke(
+                                points: pts,
+                                lineWidth: drawingData.activeLineWidth,
+                                colorHex: drawingData.activeColorHex
+                            )
+                        )
+                        onUpdateDrawing(next)
+                    },
+                including: interactive ? .all : .none
+            )
+        }
+    }
+
+    private func drawStroke(
+        points: [CanvasDrawingPoint],
+        lineWidth: CGFloat,
+        color: Color,
+        in context: inout GraphicsContext,
+        size: CGSize
+    ) {
+        guard !points.isEmpty else { return }
+        if points.count == 1 {
+            let p = CGPoint(x: points[0].x * size.width, y: points[0].y * size.height)
+            let dotRect = CGRect(x: p.x - lineWidth / 2, y: p.y - lineWidth / 2, width: lineWidth, height: lineWidth)
+            context.fill(Path(ellipseIn: dotRect), with: .color(color))
+            return
+        }
+
+        var path = Path()
+        let cgPoints = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+        path.move(to: cgPoints[0])
+        if cgPoints.count == 2 {
+            path.addLine(to: cgPoints[1])
+        } else {
+            for i in 1..<cgPoints.count {
+                let prev = cgPoints[i - 1]
+                let curr = cgPoints[i]
+                let mid = CGPoint(x: (prev.x + curr.x) / 2.0, y: (prev.y + curr.y) / 2.0)
+                path.addQuadCurve(to: mid, control: prev)
+            }
+            if let last = cgPoints.last {
+                path.addLine(to: last)
+            }
+        }
+        context.stroke(
+            path,
+            with: .color(color),
+            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    private func resolvedColor(for hex: String) -> Color {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let val = UInt64(cleaned, radix: 16) else {
+            return palette.primaryText
+        }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
     }
 }

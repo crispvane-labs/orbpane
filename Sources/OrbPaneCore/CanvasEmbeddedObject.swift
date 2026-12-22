@@ -59,6 +59,107 @@ public enum CanvasShapeKind: String, Equatable, CaseIterable, Sendable, Identifi
     }
 }
 
+public struct CanvasDrawingPoint: Equatable, Sendable {
+    /// Normalized coordinates in `[0, 1]` relative to the drawing pad's interior bounds
+    /// so strokes scale smoothly when the drawing window is enlarged or shrunk.
+    public var x: CGFloat
+    public var y: CGFloat
+
+    public init(x: CGFloat, y: CGFloat) {
+        self.x = min(max(0, x), 1)
+        self.y = min(max(0, y), 1)
+    }
+}
+
+public struct CanvasDrawingStroke: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var points: [CanvasDrawingPoint]
+    public var lineWidth: CGFloat
+    /// Empty string uses high-contrast monochrome foreground (`palette.primaryText`).
+    public var colorHex: String
+
+    public init(
+        id: UUID = UUID(),
+        points: [CanvasDrawingPoint],
+        lineWidth: CGFloat = 4.0,
+        colorHex: String = ""
+    ) {
+        self.id = id
+        self.points = points
+        self.lineWidth = min(max(1.5, lineWidth), 24.0)
+        self.colorHex = colorHex
+    }
+}
+
+public struct CanvasDrawingData: Equatable, Sendable {
+    public var strokes: [CanvasDrawingStroke]
+    public var isFrameVisible: Bool
+    public var activeColorHex: String
+    public var activeLineWidth: CGFloat
+
+    public init(
+        strokes: [CanvasDrawingStroke] = [],
+        isFrameVisible: Bool = true,
+        activeColorHex: String = "",
+        activeLineWidth: CGFloat = 4.0
+    ) {
+        self.strokes = strokes
+        self.isFrameVisible = isFrameVisible
+        self.activeColorHex = activeColorHex
+        self.activeLineWidth = min(max(1.5, activeLineWidth), 24.0)
+    }
+}
+
+public enum CanvasLayerOrderAction: String, CaseIterable, Equatable, Sendable, Identifiable {
+    case sendToFrontmost
+    case oneStepForward
+    case bringToBottom
+    case oneStepBackwards
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .sendToFrontmost: return "Send to Frontmost"
+        case .oneStepForward: return "One Step Forward"
+        case .bringToBottom: return "Bring to Bottom"
+        case .oneStepBackwards: return "One Step Backwards"
+        }
+    }
+}
+
+public enum CanvasLayerOrderMath {
+    /// Reorders `objects` where index `0` is the bottom-most layer and `objects.count - 1`
+    /// is the frontmost (top-most) layer rendered on top of all other objects.
+    public static func reorder(
+        _ objects: [CanvasEmbeddedObject],
+        id: UUID,
+        action: CanvasLayerOrderAction
+    ) -> [CanvasEmbeddedObject] {
+        guard let idx = objects.firstIndex(where: { $0.id == id }), objects.count > 1 else {
+            return objects
+        }
+        var result = objects
+        switch action {
+        case .sendToFrontmost:
+            guard idx < result.count - 1 else { return result }
+            let item = result.remove(at: idx)
+            result.append(item)
+        case .oneStepForward:
+            guard idx < result.count - 1 else { return result }
+            result.swapAt(idx, idx + 1)
+        case .bringToBottom:
+            guard idx > 0 else { return result }
+            let item = result.remove(at: idx)
+            result.insert(item, at: 0)
+        case .oneStepBackwards:
+            guard idx > 0 else { return result }
+            result.swapAt(idx, idx - 1)
+        }
+        return result
+    }
+}
+
 public enum EmbeddedMediaKind: Equatable, Sendable {
     case image(URL)
     case video(URL)
@@ -67,6 +168,7 @@ public enum EmbeddedMediaKind: Equatable, Sendable {
     case line
     case arrow(style: CanvasArrowStyle)
     case shape(kind: CanvasShapeKind, text: String)
+    case drawing(CanvasDrawingData)
 }
 
 public struct RawWindowDescriptor: Equatable, Sendable {
