@@ -160,14 +160,52 @@ public enum CanvasLayerOrderMath {
     }
 }
 
+public struct CanvasTextboxBorderVisibility: Equatable, Sendable {
+    public var showTop: Bool
+    public var showBottom: Bool
+    public var showLeft: Bool
+    public var showRight: Bool
+
+    public static let all = CanvasTextboxBorderVisibility(
+        showTop: true,
+        showBottom: true,
+        showLeft: true,
+        showRight: true
+    )
+
+    public init(
+        showTop: Bool = true,
+        showBottom: Bool = true,
+        showLeft: Bool = true,
+        showRight: Bool = true
+    ) {
+        self.showTop = showTop
+        self.showBottom = showBottom
+        self.showLeft = showLeft
+        self.showRight = showRight
+    }
+
+    public var allHidden: Bool {
+        !showTop && !showBottom && !showLeft && !showRight
+    }
+
+    public mutating func toggleAllBorders() {
+        let next = allHidden
+        showTop = next
+        showBottom = next
+        showLeft = next
+        showRight = next
+    }
+}
+
 public enum EmbeddedMediaKind: Equatable, Sendable {
     case image(URL)
     case video(URL)
     case youtube(videoID: String, embedURL: URL, originalURL: String)
-    case textbox(text: String)
+    case textbox(text: String, borders: CanvasTextboxBorderVisibility = .all)
     case line
     case arrow(style: CanvasArrowStyle)
-    case shape(kind: CanvasShapeKind, text: String)
+    case shape(kind: CanvasShapeKind, text: String, isFilled: Bool = false)
     case drawing(CanvasDrawingData)
 }
 
@@ -424,16 +462,25 @@ public struct CanvasEmbeddedObject: Identifiable, Equatable, Sendable {
     }
 
     /// Computes the NSTextContainer exclusion rectangle in document coordinates so typed text
-    /// wraps 360° cleanly around this object without ever overlapping it.
+    /// wraps 360° cleanly around this object (including rotated bounding boxes) without ever overlapping it.
     public func documentExclusionRect(
         textContainerInset: CGSize = CGSize(width: 24, height: 24),
         padding: CGFloat = 14
     ) -> CGRect {
-        CGRect(
-            x: max(0, docX - textContainerInset.width - padding),
-            y: max(0, docY - textContainerInset.height - padding),
-            width: width + padding * 2.0,
-            height: height + padding * 2.0
+        let radians = rotationDegrees * .pi / 180.0
+        let cosA = abs(cos(radians))
+        let sinA = abs(sin(radians))
+        let rotW = width * cosA + height * sinA
+        let rotH = width * sinA + height * cosA
+        let centerX = docX + width / 2.0
+        let centerY = docY + height / 2.0
+        let minX = centerX - rotW / 2.0
+        let minY = centerY - rotH / 2.0
+        return CGRect(
+            x: max(0, minX - textContainerInset.width - padding),
+            y: max(0, minY - textContainerInset.height - padding),
+            width: rotW + padding * 2.0,
+            height: rotH + padding * 2.0
         )
     }
 }

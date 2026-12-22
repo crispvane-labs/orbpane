@@ -215,4 +215,31 @@ final class Feature8MediaBackdropTests: XCTestCase {
         let stepBack = CanvasLayerOrderMath.reorder(stepFwd, id: objB.id, action: .oneStepBackwards)
         XCTAssertEqual(stepBack.map(\.id), [objB.id, objA.id, objC.id])
     }
+
+    func testTextboxBorderVisibilityShapeFillAndRotatedExclusionRect() {
+        var borders = CanvasTextboxBorderVisibility.all
+        XCTAssertTrue(borders.showTop && borders.showBottom && borders.showLeft && borders.showRight)
+        XCTAssertFalse(borders.allHidden)
+
+        borders.showTop = false
+        XCTAssertFalse(borders.showTop)
+        XCTAssertFalse(borders.allHidden)
+
+        borders.toggleAllBorders()
+        XCTAssertTrue(borders.allHidden)
+
+        borders.toggleAllBorders()
+        XCTAssertTrue(borders.showTop && borders.showBottom && borders.showLeft && borders.showRight)
+
+        let shapeObj = CanvasEmbeddedObject(kind: .shape(kind: .circle, text: "Hi", isFilled: true), docX: 200, docY: 200, width: 200, height: 100, rotationDegrees: 90)
+        if case .shape(_, _, let isFilled) = shapeObj.kind {
+            XCTAssertTrue(isFilled)
+        } else {
+            XCTFail("Expected shape kind")
+        }
+        // Rotated 90°: 200x100 bounding box swaps width & height to 100x200 (+ padding)
+        let excl = shapeObj.documentExclusionRect(textContainerInset: .zero, padding: 10)
+        XCTAssertEqual(excl.width, 120, accuracy: 0.5)
+        XCTAssertEqual(excl.height, 220, accuracy: 0.5)
+    }
 }

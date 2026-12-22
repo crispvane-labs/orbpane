@@ -373,11 +373,31 @@ private struct StudioCanvasRootView: View {
             if showYouTubePicker {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        TextField("Paste YouTube URL or type keywords to search YouTube…", text: $youtubeQueryInput)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit {
-                                runYouTubeSearchOrInsert()
+                        ZStack(alignment: .leading) {
+                            if youtubeQueryInput.isEmpty {
+                                Text("Paste YouTube URL or type keywords to search YouTube…")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.white)
+                                    .allowsHitTesting(false)
                             }
+                            TextField("", text: $youtubeQueryInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white)
+                                .onSubmit {
+                                    runYouTubeSearchOrInsert()
+                                }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.black)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(palette.borderColor, lineWidth: 1.25)
+                        )
 
                         MonochromeButton(isSearchingYouTube ? "Searching…" : "Search / Embed", isActive: isSearchingYouTube) {
                             runYouTubeSearchOrInsert()
@@ -493,6 +513,12 @@ private struct StudioCanvasRootView: View {
                                         onUpdateTextbox: { newText in
                                             mediaController.updateSlideTextboxContent(id: obj.id, text: newText)
                                         },
+                                        onUpdateTextboxBorders: { transform in
+                                            mediaController.updateSlideTextboxBorders(id: obj.id, transform: transform)
+                                        },
+                                        onSetShapeFilled: { filled in
+                                            mediaController.setSlideShapeFilled(id: obj.id, isFilled: filled)
+                                        },
                                         onUpdateDrawing: { newData in
                                             mediaController.updateSlideDrawing(id: obj.id, data: newData)
                                         },
@@ -542,6 +568,12 @@ private struct StudioCanvasRootView: View {
                                 },
                                 onUpdateTextbox: { newText in
                                     noteController.updateTextboxContent(id: obj.id, text: newText)
+                                },
+                                onUpdateTextboxBorders: { transform in
+                                    noteController.updateTextboxBorders(id: obj.id, transform: transform)
+                                },
+                                onSetShapeFilled: { filled in
+                                    noteController.setShapeFilled(id: obj.id, isFilled: filled)
                                 },
                                 onUpdateDrawing: { newData in
                                     noteController.updateDrawing(id: obj.id, data: newData)
@@ -1078,6 +1110,8 @@ private struct DraggableEmbeddedObjectView: View {
     let onUpdateFrame: (CGFloat, CGFloat, CGFloat, CGFloat) -> Void
     let onUpdateRotation: (Double) -> Void
     let onUpdateTextbox: (String) -> Void
+    let onUpdateTextboxBorders: ((inout CanvasTextboxBorderVisibility) -> Void) -> Void
+    let onSetShapeFilled: (Bool) -> Void
     let onUpdateDrawing: (CanvasDrawingData) -> Void
     let onSetDrawingFrameVisible: (Bool) -> Void
     let onReorderLayer: (CanvasLayerOrderAction) -> Void
@@ -1264,17 +1298,7 @@ private struct DraggableEmbeddedObjectView: View {
         .frame(width: object.width, height: object.height)
         .contentShape(Rectangle())
         .contextMenu {
-            ForEach(CanvasLayerOrderAction.allCases) { layerAction in
-                Button(layerAction.displayTitle) {
-                    onReorderLayer(layerAction)
-                }
-            }
-            if isDrawingObject {
-                Divider()
-                Button("Show Framed Window") {
-                    onSetDrawingFrameVisible(true)
-                }
-            }
+            objectContextMenuContent
         }
         .onHover { hovering in
             isHovered = hovering
@@ -1291,7 +1315,7 @@ private struct DraggableEmbeddedObjectView: View {
         case .textbox: return "Drag Textbox"
         case .line: return "Drag Line"
         case .arrow(let style): return "Drag \(style.displayTitle)"
-        case .shape(let kind, _): return "Drag \(kind.displayTitle)"
+        case .shape(let kind, _, _): return "Drag \(kind.displayTitle)"
         case .drawing: return "Drawing"
         }
     }
@@ -1315,17 +1339,23 @@ private struct DraggableEmbeddedObjectView: View {
             }
         case .youtube(let videoID, _, _):
             YouTubeEmbedWebView(videoID: videoID)
-        case .textbox(let text):
-            AutoSizingTextboxEditor(
-                text: text,
-                boxSize: CGSize(width: object.width, height: object.height),
-                fontFamilyRaw: fontFamilyRaw,
-                fontColorHex: fontColorHex,
-                colorScheme: colorScheme,
-                isTransparentBackground: true,
-                centeredAlignment: false,
-                onTextChanged: onUpdateTextbox
-            )
+        case .textbox(let text, let borders):
+            ZStack {
+                AutoSizingTextboxEditor(
+                    text: text,
+                    boxSize: CGSize(width: object.width, height: object.height),
+                    fontFamilyRaw: fontFamilyRaw,
+                    fontColorHex: fontColorHex,
+                    colorScheme: colorScheme,
+                    isTransparentBackground: true,
+                    centeredAlignment: false,
+                    onTextChanged: onUpdateTextbox
+                )
+                .padding(6)
+
+                // Four individually toggleable borders with 10pt right-click hit strips
+                textboxBordersOverlay(borders: borders)
+            }
         case .line:
             CanvasVectorLineView(color: palette.primaryText)
                 .contentShape(Rectangle())
@@ -1334,13 +1364,16 @@ private struct DraggableEmbeddedObjectView: View {
             CanvasVectorArrowView(style: style, color: palette.primaryText)
                 .contentShape(Rectangle())
                 .highPriorityGesture(moveGesture)
-        case .shape(let kind, let text):
+        case .shape(let kind, let text, let isFilled):
             let bodySize = CGSize(width: object.width, height: object.height)
             let cavity = kind.textCavityRect(in: bodySize)
             ZStack(alignment: .topLeading) {
-                CanvasVectorShapeView(kind: kind, color: palette.primaryText)
+                CanvasVectorShapeView(kind: kind, color: palette.primaryText, isFilled: isFilled)
                     .contentShape(Rectangle())
                     .highPriorityGesture(moveGesture)
+                    .contextMenu {
+                        objectContextMenuContent
+                    }
 
                 AutoSizingTextboxEditor(
                     text: text,
@@ -1350,6 +1383,7 @@ private struct DraggableEmbeddedObjectView: View {
                     colorScheme: colorScheme,
                     isTransparentBackground: true,
                     centeredAlignment: true,
+                    overrideTextColor: isFilled ? palette.windowBackground : nil,
                     onTextChanged: onUpdateTextbox
                 )
                 .frame(width: cavity.width, height: cavity.height)
@@ -1365,6 +1399,104 @@ private struct DraggableEmbeddedObjectView: View {
                 onHideFrame: { onSetDrawingFrameVisible(false) },
                 onRemove: onRemove
             )
+        }
+    }
+
+    @ViewBuilder
+    private var objectContextMenuContent: some View {
+        switch object.kind {
+        case .textbox(_, let borders):
+            Button(borders.allHidden ? "Show All Borders" : "Hide All Borders") {
+                onUpdateTextboxBorders { $0.toggleAllBorders() }
+            }
+            Button(borders.showTop ? "Hide Top Border" : "Show Top Border") {
+                onUpdateTextboxBorders { $0.showTop.toggle() }
+            }
+            Button(borders.showBottom ? "Hide Bottom Border" : "Show Bottom Border") {
+                onUpdateTextboxBorders { $0.showBottom.toggle() }
+            }
+            Button(borders.showLeft ? "Hide Left Border" : "Show Left Border") {
+                onUpdateTextboxBorders { $0.showLeft.toggle() }
+            }
+            Button(borders.showRight ? "Hide Right Border" : "Show Right Border") {
+                onUpdateTextboxBorders { $0.showRight.toggle() }
+            }
+            Divider()
+        case .shape:
+            Button("Fill Shape") {
+                onSetShapeFilled(true)
+            }
+            Button("Unfill Shape") {
+                onSetShapeFilled(false)
+            }
+            Divider()
+        default:
+            EmptyView()
+        }
+
+        ForEach(CanvasLayerOrderAction.allCases) { layerAction in
+            Button(layerAction.displayTitle) {
+                onReorderLayer(layerAction)
+            }
+        }
+
+        if isDrawingObject {
+            Divider()
+            Button("Show Framed Window") {
+                onSetDrawingFrameVisible(true)
+            }
+        }
+    }
+
+    private func textboxBordersOverlay(borders: CanvasTextboxBorderVisibility) -> some View {
+        ZStack {
+            // Top border + 10pt hit strip
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(borders.showTop ? palette.borderColor : Color.clear)
+                    .frame(height: 2)
+                Color.clear
+                    .frame(height: 8)
+            }
+            .contentShape(Rectangle())
+            .contextMenu { objectContextMenuContent }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            // Bottom border + 10pt hit strip
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: 8)
+                Rectangle()
+                    .fill(borders.showBottom ? palette.borderColor : Color.clear)
+                    .frame(height: 2)
+            }
+            .contentShape(Rectangle())
+            .contextMenu { objectContextMenuContent }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+            // Left border + 10pt hit strip
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(borders.showLeft ? palette.borderColor : Color.clear)
+                    .frame(width: 2)
+                Color.clear
+                    .frame(width: 8)
+            }
+            .contentShape(Rectangle())
+            .contextMenu { objectContextMenuContent }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+            // Right border + 10pt hit strip
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: 8)
+                Rectangle()
+                    .fill(borders.showRight ? palette.borderColor : Color.clear)
+                    .frame(width: 2)
+            }
+            .contentShape(Rectangle())
+            .contextMenu { objectContextMenuContent }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         }
     }
 
@@ -1443,34 +1575,43 @@ private struct CanvasVectorArrowView: View {
 private struct CanvasVectorShapeView: View {
     let kind: CanvasShapeKind
     let color: Color
+    let isFilled: Bool
 
     var body: some View {
         GeometryReader { geo in
             let insetRect = CGRect(x: 14, y: 14, width: max(20, geo.size.width - 28), height: max(20, geo.size.height - 28))
-            switch kind {
-            case .rectangle:
-                Path { p in p.addRect(insetRect) }
-                    .stroke(color, lineWidth: 5)
-            case .circle:
-                Path { p in p.addEllipse(in: insetRect) }
-                    .stroke(color, lineWidth: 5)
-            case .triangle:
-                Path { p in
-                    p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
-                    p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
-                    p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
-                    p.closeSubpath()
+            let shapePath = path(in: insetRect)
+            ZStack {
+                if isFilled {
+                    shapePath
+                        .fill(color)
                 }
-                .stroke(color, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
-            case .diamond:
-                Path { p in
-                    p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
-                    p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.midY))
-                    p.addLine(to: CGPoint(x: insetRect.midX, y: insetRect.maxY))
-                    p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.midY))
-                    p.closeSubpath()
-                }
-                .stroke(color, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+                shapePath
+                    .stroke(color, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+            }
+        }
+    }
+
+    private func path(in insetRect: CGRect) -> Path {
+        switch kind {
+        case .rectangle:
+            return Path { p in p.addRect(insetRect) }
+        case .circle:
+            return Path { p in p.addEllipse(in: insetRect) }
+        case .triangle:
+            return Path { p in
+                p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
+                p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
+                p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
+                p.closeSubpath()
+            }
+        case .diamond:
+            return Path { p in
+                p.move(to: CGPoint(x: insetRect.midX, y: insetRect.minY))
+                p.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.midY))
+                p.addLine(to: CGPoint(x: insetRect.midX, y: insetRect.maxY))
+                p.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.midY))
+                p.closeSubpath()
             }
         }
     }

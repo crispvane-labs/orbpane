@@ -406,14 +406,33 @@ public final class MediaBackdropController: ObservableObject {
         var updated = currentSlideEmbeddedObjects
         guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
         switch updated[idx].kind {
-        case .textbox:
-            updated[idx].kind = .textbox(text: text)
+        case .textbox(_, let borders):
+            updated[idx].kind = .textbox(text: text, borders: borders)
             slideDeck.updateCurrentEmbeddedObjects(updated)
-        case .shape(let kind, _):
-            updated[idx].kind = .shape(kind: kind, text: text)
+        case .shape(let kind, _, let isFilled):
+            updated[idx].kind = .shape(kind: kind, text: text, isFilled: isFilled)
             slideDeck.updateCurrentEmbeddedObjects(updated)
         default:
             break
+        }
+    }
+
+    public func updateSlideTextboxBorders(id: UUID, transform: (inout CanvasTextboxBorderVisibility) -> Void) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        if case .textbox(let text, var borders) = updated[idx].kind {
+            transform(&borders)
+            updated[idx].kind = .textbox(text: text, borders: borders)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
+        }
+    }
+
+    public func setSlideShapeFilled(id: UUID, isFilled: Bool) {
+        var updated = currentSlideEmbeddedObjects
+        guard let idx = updated.firstIndex(where: { $0.id == id }) else { return }
+        if case .shape(let kind, let text, _) = updated[idx].kind {
+            updated[idx].kind = .shape(kind: kind, text: text, isFilled: isFilled)
+            slideDeck.updateCurrentEmbeddedObjects(updated)
         }
     }
 
@@ -462,7 +481,7 @@ public final class MediaBackdropController: ObservableObject {
         }
         let count = currentSlideEmbeddedObjects.count
         let obj = CanvasEmbeddedObject(
-            kind: .shape(kind: kind, text: ""),
+            kind: .shape(kind: kind, text: "", isFilled: false),
             docX: 56 + CGFloat(count % 4) * 28,
             docY: 80 + CGFloat(count % 4) * 24,
             width: 240,

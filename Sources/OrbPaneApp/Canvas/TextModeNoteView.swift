@@ -175,7 +175,7 @@ public final class NoteCanvasController: ObservableObject {
             return
         }
         let obj = CanvasEmbeddedObject(
-            kind: .textbox(text: ""),
+            kind: .textbox(text: "", borders: .all),
             docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
             docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
             width: 340,
@@ -189,12 +189,27 @@ public final class NoteCanvasController: ObservableObject {
     public func updateTextboxContent(id: UUID, text: String) {
         guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
         switch embeddedObjects[idx].kind {
-        case .textbox:
-            embeddedObjects[idx].kind = .textbox(text: text)
-        case .shape(let kind, _):
-            embeddedObjects[idx].kind = .shape(kind: kind, text: text)
+        case .textbox(_, let borders):
+            embeddedObjects[idx].kind = .textbox(text: text, borders: borders)
+        case .shape(let kind, _, let isFilled):
+            embeddedObjects[idx].kind = .shape(kind: kind, text: text, isFilled: isFilled)
         default:
             break
+        }
+    }
+
+    public func updateTextboxBorders(id: UUID, transform: (inout CanvasTextboxBorderVisibility) -> Void) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .textbox(let text, var borders) = embeddedObjects[idx].kind {
+            transform(&borders)
+            embeddedObjects[idx].kind = .textbox(text: text, borders: borders)
+        }
+    }
+
+    public func setShapeFilled(id: UUID, isFilled: Bool) {
+        guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .shape(let kind, let text, _) = embeddedObjects[idx].kind {
+            embeddedObjects[idx].kind = .shape(kind: kind, text: text, isFilled: isFilled)
         }
     }
 
@@ -238,7 +253,7 @@ public final class NoteCanvasController: ObservableObject {
             return
         }
         let obj = CanvasEmbeddedObject(
-            kind: .shape(kind: kind, text: ""),
+            kind: .shape(kind: kind, text: "", isFilled: false),
             docX: 56 + CGFloat(embeddedObjects.count % 4) * 28,
             docY: scrollOffsetY + 120 + CGFloat(embeddedObjects.count % 4) * 24,
             width: 240,
@@ -297,6 +312,7 @@ public final class NoteCanvasController: ObservableObject {
     public func updateObjectRotation(id: UUID, degrees: Double) {
         guard let idx = embeddedObjects.firstIndex(where: { $0.id == id }) else { return }
         embeddedObjects[idx].rotationDegrees = CanvasRotationMath.normalizedDegrees(degrees)
+        refreshExclusionAndFont?()
     }
 
     public func removeObject(id: UUID) {
@@ -806,7 +822,10 @@ public struct SlideTextEditorRepresentable: NSViewRepresentable {
             }
 
             let settings = settingsStore.settings
-            let sig = "\(slide.id.uuidString)|\(Int(stageSize.width))x\(Int(stageSize.height))|\(slide.embeddedObjects.count)|\(settings.pipEnabled)|\(Int(settings.pipNormalizedX * 100))|\(Int(settings.pipNormalizedY * 100))|\(Int(settings.pipNormalizedWidth * 100))|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)"
+            let objectsSig = slide.embeddedObjects.map { obj in
+                "\(obj.id.uuidString):\(Int(obj.docX)),\(Int(obj.docY)),\(Int(obj.width))x\(Int(obj.height))@\(Int(obj.rotationDegrees))"
+            }.joined(separator: ";")
+            let sig = "\(slide.id.uuidString)|\(Int(stageSize.width))x\(Int(stageSize.height))|\(objectsSig)|\(settings.pipEnabled)|\(Int(settings.pipNormalizedX * 100))|\(Int(settings.pipNormalizedY * 100))|\(Int(settings.pipNormalizedWidth * 100))|\(settings.textFontFamily)|\(settings.textFontColorHex)|\(colorScheme == .dark)"
             if sig == lastLayoutSignature {
                 return
             }
@@ -1006,6 +1025,7 @@ public struct AutoSizingTextboxEditor: View {
     public let colorScheme: ColorScheme
     public let isTransparentBackground: Bool
     public let centeredAlignment: Bool
+    public let overrideTextColor: Color?
     public let onTextChanged: (String) -> Void
 
     @State private var draftText: String
@@ -1018,6 +1038,7 @@ public struct AutoSizingTextboxEditor: View {
         colorScheme: ColorScheme,
         isTransparentBackground: Bool = false,
         centeredAlignment: Bool = false,
+        overrideTextColor: Color? = nil,
         onTextChanged: @escaping (String) -> Void
     ) {
         self.text = text
@@ -1027,6 +1048,7 @@ public struct AutoSizingTextboxEditor: View {
         self.colorScheme = colorScheme
         self.isTransparentBackground = isTransparentBackground
         self.centeredAlignment = centeredAlignment
+        self.overrideTextColor = overrideTextColor
         self.onTextChanged = onTextChanged
         self._draftText = State(initialValue: text)
     }
@@ -1034,7 +1056,7 @@ public struct AutoSizingTextboxEditor: View {
     public var body: some View {
         let fontSize = computeFittingFontSize(for: draftText)
         let swiftUIFont = makeSwiftUIFont(familyRaw: fontFamilyRaw, size: fontSize)
-        let textColor = resolvedSwiftUIColor(hex: fontColorHex, colorScheme: colorScheme)
+        let textColor = overrideTextColor ?? resolvedSwiftUIColor(hex: fontColorHex, colorScheme: colorScheme)
         let bgColor: Color = isTransparentBackground ? .clear : (colorScheme == .dark ? .black : .white)
 
         TextEditor(
