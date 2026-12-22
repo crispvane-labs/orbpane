@@ -13,15 +13,20 @@ public protocol KeystrokeMonitorProtocol: AnyObject {
 
 /// Dual-channel safe keystroke monitor:
 /// - Always captures local OrbPane keydowns.
-/// - Also attaches a global NSEvent monitor when Input Monitoring permission is granted
-///   (Direct Notarized channel or approved MAS Input Monitoring).
+/// - When Input Monitoring permission is granted, attaches a passive `.listenOnly` CGEventTap
+///   (catching system shortcuts like ⌘⇧4, ⌘Space, ⌘C, ⌘V across all apps) with automatic fallback
+///   to `NSEvent.addGlobalMonitorForEvents(matching: .keyDown)`.
 /// - Never forwards plain typing or secure-field input (see `KeystrokePrivacyFilter`).
 /// - Strictly ephemeral in-memory; never writes or logs keystrokes to disk.
 @MainActor
 public final class DualChannelKeystrokeMonitor: KeystrokeMonitorProtocol {
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var eventTap: CFMachPort?
+    private var eventTapSource: CFRunLoopSource?
     private var callback: (@MainActor ([String]) -> Void)?
+    private var lastEmittedTokens: [String] = []
+    private var lastEmittedTime: TimeInterval = 0
 
     public init() {}
 
@@ -52,15 +57,26 @@ public final class DualChannelKeystrokeMonitor: KeystrokeMonitorProtocol {
         }
 
         if CGPreflightListenEventAccess() {
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                Task { @MainActor [weak self] in
-                    self?.handleEvent(event)
+            if !installPassiveEventTap() {
+                globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        self?.handleEvent(event)
+                    }
                 }
             }
         }
     }
 
     public func stop() {
+        if let source = eventTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            eventTapSource = nil
+        }
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            eventTap = nil
+        }
         if let g = globalMonitor {
             NSEvent.removeMonitor(g)
             globalMonitor = nil
@@ -72,25 +88,88 @@ public final class DualChannelKeystrokeMonitor: KeystrokeMonitorProtocol {
         callback = nil
     }
 
+    private func installPassiveEventTap() -> Bool {
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let tapCallback: CGEventTapCallBack = { _, type, cgEvent, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(cgEvent) }
+            let monitor = Unmanaged<DualChannelKeystrokeMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                Task { @MainActor in
+                    if let tap = monitor.eventTap {
+                        CGEvent.tapEnable(tap: tap, enable: true)
+                    }
+                }
+                return Unmanaged.passUnretained(cgEvent)
+            }
+            if type == .keyDown, let nsEvent = NSEvent(cgEvent: cgEvent) {
+                let keyCode = nsEvent.keyCode
+                let chars = nsEvent.charactersIgnoringModifiers
+                let flags = nsEvent.modifierFlags
+                Task { @MainActor in
+                    monitor.handleKeyDown(keyCode: keyCode, charactersIgnoringModifiers: chars, modifierFlags: flags)
+                }
+            }
+            return Unmanaged.passUnretained(cgEvent)
+        }
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: tapCallback,
+            userInfo: refcon
+        ) else {
+            return false
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        self.eventTap = tap
+        self.eventTapSource = source
+        return true
+    }
+
     private func handleEvent(_ event: NSEvent) {
+        handleKeyDown(
+            keyCode: event.keyCode,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifierFlags: event.modifierFlags
+        )
+    }
+
+    private func handleKeyDown(
+        keyCode: UInt16,
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) {
         var mods: KeystrokeModifiers = []
-        if event.modifierFlags.contains(.control) { mods.insert(.control) }
-        if event.modifierFlags.contains(.option)  { mods.insert(.option) }
-        if event.modifierFlags.contains(.shift)   { mods.insert(.shift) }
-        if event.modifierFlags.contains(.command) { mods.insert(.command) }
+        if modifierFlags.contains(.control) { mods.insert(.control) }
+        if modifierFlags.contains(.option)  { mods.insert(.option) }
+        if modifierFlags.contains(.shift)   { mods.insert(.shift) }
+        if modifierFlags.contains(.command) { mods.insert(.command) }
 
         guard KeystrokePrivacyFilter.mayDisplay(
-            keyCode: event.keyCode,
+            keyCode: keyCode,
             modifiers: mods,
             isSecureInputActive: IsSecureEventInputEnabled()
         ) else { return }
 
         let tokens = KeystrokeFormatter.formatTokens(
-            keyCode: event.keyCode,
-            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            keyCode: keyCode,
+            charactersIgnoringModifiers: charactersIgnoringModifiers,
             modifiers: mods
         )
         guard !tokens.isEmpty else { return }
+
+        let now = Date().timeIntervalSinceReferenceDate
+        if tokens == lastEmittedTokens && (now - lastEmittedTime) < 0.03 {
+            return
+        }
+        lastEmittedTokens = tokens
+        lastEmittedTime = now
         callback?(tokens)
     }
 }

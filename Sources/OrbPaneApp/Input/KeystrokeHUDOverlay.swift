@@ -67,6 +67,7 @@ public final class KeystrokeHUDOverlayController {
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = true
         newPanel.ignoresMouseEvents = true
+        newPanel.sharingType = .none
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.contentView = host
         positionBottomCenter(panel: newPanel, size: size)
