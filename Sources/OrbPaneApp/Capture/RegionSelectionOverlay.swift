@@ -199,6 +199,7 @@ public final class CountdownOverlayController {
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = true
         newPanel.ignoresMouseEvents = true
+        newPanel.sharingType = .none
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.contentView = NSHostingView(rootView: view)
         newPanel.orderFrontRegardless()

@@ -184,9 +184,17 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
         self.onError = onError
     }
 
+    /// Discards any pre-countdown cached frame (e.g. from while the countdown was on screen).
+    func discardWarmFrame() {
+        gateLock.lock()
+        latestWarmVideoBuffer = nil
+        gateLock.unlock()
+    }
+
     /// Opens the recording gate at the exact end of the countdown after SCStream + microphone
-    /// hardware have already warmed up, immediately seeding the latest warm frame so t = 0.000s
-    /// starts instantaneously with zero audio/video startup lag.
+    /// hardware have already warmed up, immediately seeding the latest warm frame (guaranteed
+    /// countdown-free because CountdownOverlayController uses `sharingType = .none` and is excluded
+    /// from SCContentFilter) so t = 0.000s starts instantaneously with zero audio/video startup lag.
     func openRecordingGate() {
         gateLock.lock()
         gateOpen = true
@@ -667,6 +675,12 @@ public final class ScreenCaptureEngine: ObservableObject {
         let filename = YouTubeExportConfiguration.defaultFilename(resolution: settings.youtubeResolution)
         let outputURL = destinationFolder.appendingPathComponent(filename)
 
+        if countdownDelay > 0 {
+            self.countdownSecondsRemaining = countdownDelay
+            self.statusMessage = "Starting recording in \(countdownDelay)s…"
+            self.countdownOverlay.show(secondsRemaining: countdownDelay, onScreen: countdownScreen)
+        }
+
         let sessionID = UUID()
         activeSessionID = sessionID
         var pendingWriter: MP4RecordingWriter?
@@ -872,6 +886,9 @@ public final class ScreenCaptureEngine: ObservableObject {
                 }
                 self.countdownOverlay.hide()
                 self.countdownSecondsRemaining = nil
+                // Flush WindowServer compositor and discard any frame captured before hide()
+                bridge.discardWarmFrame()
+                try? await Task.sleep(nanoseconds: 80_000_000)
                 if Task.isCancelled || startupInterruption != nil {
                     try? await stream.stopCapture()
                     writer.cancel()
@@ -1027,7 +1044,8 @@ public final class ScreenCaptureEngine: ObservableObject {
         let ownOverlayIDs = Set([
             pipWindowController.windowID,
             recordingRegionBorderOverlay.windowID,
-            keystrokeOverlay.windowID
+            keystrokeOverlay.windowID,
+            countdownOverlay.windowID
         ].compactMap { $0 })
         return SCContentFilter(
             display: display,
