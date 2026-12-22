@@ -604,19 +604,27 @@ private struct RegionFrameOverlayView: View {
                 // Defaults to bottom-right corner and auto-repositions as the box resizes,
                 // unless the user drags it elsewhere inside the box (never allowed outside).
                 if settingsStore.settings.pipEnabled {
-                    let norm = NormalizedPiPRect(
-                        x: settingsStore.settings.pipNormalizedX,
-                        y: settingsStore.settings.pipNormalizedY,
-                        width: settingsStore.settings.pipNormalizedWidth,
-                        height: settingsStore.settings.pipNormalizedHeight
+                    let maxAllowedSide = max(84, min(geo.size.width, geo.size.height) - 28)
+                    let desiredSide = min(
+                        settingsStore.settings.pipNormalizedWidth * geo.size.width,
+                        settingsStore.settings.pipNormalizedHeight * geo.size.height
                     )
-                    let pipRect = PiPGeometryMath.boundedFrame(
-                        in: geo.size,
-                        normalized: norm,
-                        isCustomPositioned: settingsStore.settings.pipIsCustomPositioned,
-                        margin: 14,
-                        minSide: 84
-                    )
+                    let side = min(max(desiredSide, 84), maxAllowedSide)
+                    let pipOrigin: CGPoint = {
+                        if !settingsStore.settings.pipIsCustomPositioned {
+                            return CGPoint(
+                                x: max(0, geo.size.width - side - 14),
+                                y: max(0, geo.size.height - side - 14)
+                            )
+                        }
+                        return PiPGeometryMath.clampedOrigin(
+                            proposedX: settingsStore.settings.pipNormalizedX * geo.size.width,
+                            proposedY: settingsStore.settings.pipNormalizedY * geo.size.height,
+                            bubbleSide: side,
+                            containerSize: geo.size
+                        )
+                    }()
+                    let pipRect = CGRect(origin: pipOrigin, size: CGSize(width: side, height: side))
 
                     ZStack(alignment: .bottomTrailing) {
                         Group {
@@ -660,6 +668,8 @@ private struct RegionFrameOverlayView: View {
                                     settingsStore.settings.pipIsCustomPositioned = true
                                     settingsStore.settings.pipNormalizedX = Double(clamped.x / max(geo.size.width, 1))
                                     settingsStore.settings.pipNormalizedY = Double(clamped.y / max(geo.size.height, 1))
+                                    settingsStore.settings.pipNormalizedWidth = Double(pipRect.width / max(geo.size.width, 1))
+                                    settingsStore.settings.pipNormalizedHeight = Double(pipRect.height / max(geo.size.height, 1))
                                 }
                                 .onEnded { _ in
                                     dragStartX = nil

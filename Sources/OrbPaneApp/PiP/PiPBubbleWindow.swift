@@ -2,10 +2,14 @@ import AppKit
 import SwiftUI
 import OrbPaneCore
 
-/// Custom borderless floating panel that stays draggable & resizable across all connected displays.
+/// Custom borderless floating panel that stays draggable & resizable across all connected displays
+/// without AppKit clamping it to a single screen's bounds.
 private final class DraggablePiPPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 /// Ensures the very first click-and-drag on an inactive floating PiP panel immediately
@@ -180,10 +184,20 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
             dragStartWindowOrigin = panel.frame.origin
         }
         guard let startMouse = dragStartMouseGlobal, let startOrigin = dragStartWindowOrigin else { return }
-        let newOrigin = NSPoint(
+        var newOrigin = NSPoint(
             x: startOrigin.x + (currentMouse.x - startMouse.x),
             y: startOrigin.y + (currentMouse.y - startMouse.y)
         )
+        // When recording a Custom Region (including multi-display regions), allow the PiP bubble
+        // to reach every edge and corner (top, bottom, left, right) strictly inside the region borders.
+        if let bounds = containerRect {
+            let minX = bounds.minX
+            let maxX = max(minX, bounds.maxX - panel.frame.width)
+            let minY = bounds.minY
+            let maxY = max(minY, bounds.maxY - panel.frame.height)
+            newOrigin.x = min(max(minX, newOrigin.x), maxX)
+            newOrigin.y = min(max(minY, newOrigin.y), maxY)
+        }
         panel.setFrameOrigin(newOrigin)
         publishGeometry()
     }
@@ -205,10 +219,19 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         let dx = currentMouse.x - startMouse.x
         let dy = startMouse.y - currentMouse.y // dragging downward increases height in AppKit coords
         let delta = max(dx, dy)
-        let newSide = min(600, max(120, startFrame.width + delta))
-        // Keep top-left corner anchored while resizing from bottom-right
-        let newOriginY = startFrame.maxY - newSide
-        let newFrame = NSRect(x: startFrame.minX, y: newOriginY, width: newSide, height: newSide)
+        var maxSide: CGFloat = 600
+        if let bounds = containerRect {
+            maxSide = min(600, max(120, min(bounds.width, bounds.height)))
+        }
+        let newSide = min(maxSide, max(120, startFrame.width + delta))
+        // Keep top-left corner anchored while resizing from bottom-right, clamped inside containerRect if set
+        var newX = startFrame.minX
+        var newY = startFrame.maxY - newSide
+        if let bounds = containerRect {
+            newX = min(max(bounds.minX, newX), max(bounds.minX, bounds.maxX - newSide))
+            newY = min(max(bounds.minY, newY), max(bounds.minY, bounds.maxY - newSide))
+        }
+        let newFrame = NSRect(x: newX, y: newY, width: newSide, height: newSide)
         panel.setFrame(newFrame, display: true)
         publishGeometry()
     }
