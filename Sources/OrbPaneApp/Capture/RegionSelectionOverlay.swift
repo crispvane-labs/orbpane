@@ -50,13 +50,22 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         }
 
         let displayFrame = screen.frame
+        let visibleFrame = screen.visibleFrame.insetBy(dx: 24, dy: 24)
         let initialTopLeft = CaptureRegionMath.sourceRect(from: initialNormalized, displaySize: displayFrame.size)
-        let appKitY = displayFrame.origin.y + (displayFrame.height - initialTopLeft.origin.y - initialTopLeft.height)
+        let rawAppKitY = displayFrame.origin.y + (displayFrame.height - initialTopLeft.origin.y - initialTopLeft.height)
+        let rawWidth = max(initialTopLeft.width, 360)
+        let rawHeight = max(initialTopLeft.height, 260)
+        // Keep initial box comfortably inside visibleFrame (away from menu bar & Dock) while still
+        // allowing the user to drag/resize to any screen edge or across multiple displays.
+        let clampedW = min(rawWidth, max(360, visibleFrame.width))
+        let clampedH = min(rawHeight, max(260, visibleFrame.height))
+        let clampedX = min(max(visibleFrame.minX, displayFrame.origin.x + initialTopLeft.origin.x), max(visibleFrame.minX, visibleFrame.maxX - clampedW))
+        let clampedY = min(max(visibleFrame.minY, rawAppKitY), max(visibleFrame.minY, visibleFrame.maxY - clampedH))
         let initialGlobal = NSRect(
-            x: displayFrame.origin.x + initialTopLeft.origin.x,
-            y: appKitY,
-            width: max(initialTopLeft.width, 360),
-            height: max(initialTopLeft.height, 260)
+            x: clampedX,
+            y: clampedY,
+            width: clampedW,
+            height: clampedH
         )
 
         let overlayPanel = MultiDisplayOverlayPanel(
@@ -76,6 +85,9 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let rootView = RegionFrameOverlayView(
             pipEngine: pipEngine,
             settingsStore: settingsStore,
+            onResizeEdge: { [weak self] edge, dx, dy in
+                self?.resizeEdge(edge, deltaX: dx, deltaY: dy)
+            },
             onStartRecording: { [weak self, weak overlayPanel] in
                 guard let overlayPanel else { return }
                 // Use the exact multi-display global frame (supports spanning 2+ connected live displays!)
@@ -189,6 +201,45 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let nextH = min(max(minH, current.height + deltaY), maxH)
         let nextFrame = NSRect(origin: current.origin, size: NSSize(width: nextW, height: nextH))
         overlayPanel.setFrame(nextFrame, display: true)
+        syncOutsideHandlePositions()
+    }
+
+    private func resizeEdge(_ edge: CustomRegionBorderEdge, deltaX: CGFloat, deltaY: CGFloat) {
+        guard let overlayPanel = panel else { return }
+        let current = overlayPanel.frame
+        let unionBounds = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
+        let minW: CGFloat = 280
+        let minH: CGFloat = 200
+
+        var nextX = current.origin.x
+        var nextY = current.origin.y
+        var nextW = current.width
+        var nextH = current.height
+
+        switch edge {
+        case .top:
+            // Anchor bottom edge; AppKit +deltaY moves top edge higher, -deltaY moves top edge lower
+            let maxH = max(minH, unionBounds.maxY - current.minY)
+            nextH = min(max(minH, current.height + deltaY), maxH)
+        case .bottom:
+            // Anchor top edge; AppKit +deltaY moves bottom edge higher (shrinks), -deltaY moves lower (enlarges)
+            let topEdge = current.maxY
+            let proposedBottom = min(max(unionBounds.minY, current.minY + deltaY), topEdge - minH)
+            nextY = proposedBottom
+            nextH = topEdge - proposedBottom
+        case .left:
+            // Anchor right edge; +deltaX moves left edge right (shrinks), -deltaX moves left edge left (enlarges)
+            let rightEdge = current.maxX
+            let proposedLeft = min(max(unionBounds.minX, current.minX + deltaX), rightEdge - minW)
+            nextX = proposedLeft
+            nextW = rightEdge - proposedLeft
+        case .right:
+            // Anchor left edge; +deltaX moves right edge right (enlarges), -deltaX moves right edge left (shrinks)
+            let maxW = max(minW, unionBounds.maxX - current.minX)
+            nextW = min(max(minW, current.width + deltaX), maxW)
+        }
+
+        overlayPanel.setFrame(NSRect(x: nextX, y: nextY, width: nextW, height: nextH), display: true)
         syncOutsideHandlePositions()
     }
 
@@ -541,10 +592,117 @@ private struct CountdownOverlayView: View {
     }
 }
 
+private enum CustomRegionBorderEdge {
+    case top
+    case bottom
+    case left
+    case right
+}
+
+/// Interactive AppKit border strip that turns the mouse pointer into a two-headed resize arrow
+/// (`NSCursor.resizeUpDown` / `NSCursor.resizeLeftRight`) on hover and resizes that border on drag,
+/// even when the Custom Region box is flush against the menu bar or Dock.
+private struct CustomRegionBorderResizeStrip: NSViewRepresentable {
+    let edge: CustomRegionBorderEdge
+    let onDragDelta: (CGFloat, CGFloat) -> Void
+
+    func makeNSView(context: Context) -> BorderResizeNSView {
+        BorderResizeNSView(edge: edge, onDragDelta: onDragDelta)
+    }
+
+    func updateNSView(_ nsView: BorderResizeNSView, context: Context) {
+        nsView.onDragDelta = onDragDelta
+    }
+}
+
+private final class BorderResizeNSView: NSView {
+    let edge: CustomRegionBorderEdge
+    var onDragDelta: (CGFloat, CGFloat) -> Void
+    private var lastScreenPoint: NSPoint?
+    private var trackingArea: NSTrackingArea?
+
+    init(edge: CustomRegionBorderEdge, onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
+        self.edge = edge
+        self.onDragDelta = onDragDelta
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private var resizeCursor: NSCursor {
+        switch edge {
+        case .top, .bottom: return .resizeUpDown
+        case .left, .right: return .resizeLeftRight
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: resizeCursor)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        resizeCursor.set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        resizeCursor.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if lastScreenPoint == nil {
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        resizeCursor.set()
+        lastScreenPoint = NSEvent.mouseLocation
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        resizeCursor.set()
+        let now = NSEvent.mouseLocation
+        if let prev = lastScreenPoint {
+            let dx = now.x - prev.x
+            let dy = now.y - prev.y
+            if abs(dx) > 0.1 || abs(dy) > 0.1 {
+                onDragDelta(dx, dy)
+            }
+        }
+        lastScreenPoint = now
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        lastScreenPoint = nil
+        NSCursor.arrow.set()
+    }
+}
+
 private struct RegionFrameOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var settingsStore: AppSettingsStore
+    let onResizeEdge: (CustomRegionBorderEdge, CGFloat, CGFloat) -> Void
     let onStartRecording: () -> Void
     let onCancel: () -> Void
 
@@ -566,6 +724,32 @@ private struct RegionFrameOverlayView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 10))
                 }
+
+                // 12pt interactive hover-cursor resize strips along all 4 borders (top, bottom, left, right)
+                // so hovering shows a two-headed arrow and dragging resizes any border even when flush with edges
+                CustomRegionBorderResizeStrip(edge: .top) { dx, dy in
+                    onResizeEdge(.top, dx, dy)
+                }
+                .frame(width: max(0, geo.size.width - 24), height: 12)
+                .position(x: geo.size.width / 2.0, y: 6)
+
+                CustomRegionBorderResizeStrip(edge: .bottom) { dx, dy in
+                    onResizeEdge(.bottom, dx, dy)
+                }
+                .frame(width: max(0, geo.size.width - 24), height: 12)
+                .position(x: geo.size.width / 2.0, y: max(6, geo.size.height - 6))
+
+                CustomRegionBorderResizeStrip(edge: .left) { dx, dy in
+                    onResizeEdge(.left, dx, dy)
+                }
+                .frame(width: 12, height: max(0, geo.size.height - 24))
+                .position(x: 6, y: geo.size.height / 2.0)
+
+                CustomRegionBorderResizeStrip(edge: .right) { dx, dy in
+                    onResizeEdge(.right, dx, dy)
+                }
+                .frame(width: 12, height: max(0, geo.size.height - 24))
+                .position(x: max(6, geo.size.width - 6), y: geo.size.height / 2.0)
 
                 // Centered Custom Region controls
                 VStack(spacing: 8) {
