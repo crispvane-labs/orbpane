@@ -26,7 +26,9 @@ private struct UncheckedSampleBuffer: @unchecked Sendable {
 
 public final class MP4RecordingWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.crispvanelabs.orbpane.mp4writer", qos: .userInitiated, autoreleaseFrequency: .workItem)
-    private let outputURL: URL
+    private let finalOutputURL: URL
+    private let stagingDirURL: URL
+    private let stagingOutputURL: URL
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -57,17 +59,28 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         overlayStateProvider: @escaping @Sendable () -> CompositorFrameState,
         onFailure: @escaping @Sendable (String) -> Void
     ) throws {
-        self.outputURL = outputURL
+        self.finalOutputURL = outputURL
         self.overlayStateProvider = overlayStateProvider
         self.onFailure = onFailure
         self.pacer = VideoFramePacer(frameRate: configuration.frameRate)
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
+
+        // Write active AVAssetWriter output strictly inside a private temporary directory so
+        // macOS AVAssetWriter fast-start `.sb-...` staging files never pollute the user's output folder.
+        let stagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbpane-rec-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        } catch {
+            throw RecordingWriterError.failedToCreateWriter("Could not create temporary staging directory: \(error.localizedDescription)")
         }
+        self.stagingDirURL = stagingDir
+        let stagingURL = stagingDir.appendingPathComponent("recording.mp4")
+        self.stagingOutputURL = stagingURL
 
         do {
-            self.writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+            self.writer = try AVAssetWriter(outputURL: stagingURL, fileType: .mp4)
         } catch {
+            try? FileManager.default.removeItem(at: stagingDir)
             throw RecordingWriterError.failedToCreateWriter(error.localizedDescription)
         }
 
@@ -241,6 +254,37 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         lastSourcePixelBuffer = nil
     }
 
+    /// Seeds the first video frame immediately when a pre-warmed stream opens its recording gate
+    /// (ensuring static screens begin writing at t = 0.000s aligned with live warmed microphone audio).
+    public func seedWarmFrameIfNeeded(_ sampleBuffer: CMSampleBuffer, state: CompositorFrameState) {
+        guard CMSampleBufferIsValid(sampleBuffer),
+              CMSampleBufferDataIsReady(sampleBuffer),
+              CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
+            return
+        }
+        let box = UncheckedSampleBuffer(value: sampleBuffer)
+        let nowPTS = CMClockGetTime(CMClockGetHostTimeClock())
+        let arrival = Self.hostSeconds()
+        queue.async { [weak self] in
+            guard let self, self.canWrite(), !self.sessionStarted else { return }
+            guard let sourcePixelBuffer = CMSampleBufferGetImageBuffer(box.value) else { return }
+            guard nowPTS.isNumeric else { return }
+
+            self.sessionStartPTS = nowPTS
+            self.writer.startSession(atSourceTime: nowPTS)
+            self.sessionStarted = true
+            self.startStillContentTimer()
+
+            self.lastRealPTS = nowPTS
+            self.lastSourcePixelBuffer = sourcePixelBuffer
+            self.pacer.noteRealFrame(pts: CMTimeGetSeconds(nowPTS), arrival: arrival)
+
+            if self.videoInput.isReadyForMoreMediaData, self.pixelBufferAdaptor.pixelBufferPool != nil {
+                self.appendComposited(sourcePixelBuffer, at: nowPTS, state: state)
+            }
+        }
+    }
+
     /// Abandons a recording that never started and removes its partial file.
     public func cancel() {
         queue.async {
@@ -248,7 +292,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
             self.isFinished = true
             self.stopStillContentTimer()
             self.writer.cancelWriting()
-            try? FileManager.default.removeItem(at: self.outputURL)
+            try? FileManager.default.removeItem(at: self.stagingDirURL)
         }
     }
 
@@ -337,7 +381,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
                     return
                 }
                 guard !self.isFinished else {
-                    continuation.resume(returning: self.outputURL)
+                    continuation.resume(returning: self.finalOutputURL)
                     return
                 }
                 self.isFinished = true
@@ -345,13 +389,14 @@ public final class MP4RecordingWriter: @unchecked Sendable {
 
                 if !self.sessionStarted || self.videoFrameCount == 0 {
                     self.writer.cancelWriting()
-                    try? FileManager.default.removeItem(at: self.outputURL)
+                    try? FileManager.default.removeItem(at: self.stagingDirURL)
                     continuation.resume(throwing: RecordingWriterError.noFramesRecorded)
                     return
                 }
 
                 guard self.writer.status == .writing else {
                     let msg = self.writer.error?.localizedDescription ?? "Writer status \(self.writer.status.rawValue)"
+                    try? FileManager.default.removeItem(at: self.stagingDirURL)
                     continuation.resume(throwing: RecordingWriterError.finishFailed(msg))
                     return
                 }
@@ -362,15 +407,32 @@ public final class MP4RecordingWriter: @unchecked Sendable {
 
                 self.writer.finishWriting {
                     if self.writer.status == .completed {
-                        let outURL = self.outputURL
+                        let stagedURL = self.stagingOutputURL
+                        let stagingDir = self.stagingDirURL
+                        let finalURL = self.finalOutputURL
                         DispatchQueue.global(qos: .userInitiated).async {
-                            // If both system audio and microphone were recorded, mix into a single 48 kHz
-                            // stereo AAC track so YouTube and standard players play both narration and system audio.
-                            _ = try? DualAudioTrackMixer.mixToSingleAudioTrackIfNeeded(at: outURL)
-                            continuation.resume(returning: outURL)
+                            defer { try? FileManager.default.removeItem(at: stagingDir) }
+                            // Mix dual audio tracks strictly inside temporary staging space so no `.sb-...`
+                            // or `orbpane-mix-...` temp files ever appear in the user's output folder.
+                            _ = try? DualAudioTrackMixer.mixToSingleAudioTrackIfNeeded(at: stagedURL)
+                            do {
+                                if FileManager.default.fileExists(atPath: finalURL.path) {
+                                    try FileManager.default.removeItem(at: finalURL)
+                                }
+                                do {
+                                    try FileManager.default.moveItem(at: stagedURL, to: finalURL)
+                                } catch {
+                                    // Cross-volume fallback (e.g. /tmp -> Google Drive / external disk)
+                                    try FileManager.default.copyItem(at: stagedURL, to: finalURL)
+                                }
+                                continuation.resume(returning: finalURL)
+                            } catch {
+                                continuation.resume(throwing: RecordingWriterError.finishFailed(error.localizedDescription))
+                            }
                         }
                     } else {
                         let msg = self.writer.error?.localizedDescription ?? "Writer status \(self.writer.status.rawValue)"
+                        try? FileManager.default.removeItem(at: self.stagingDirURL)
                         continuation.resume(throwing: RecordingWriterError.finishFailed(msg))
                     }
                 }

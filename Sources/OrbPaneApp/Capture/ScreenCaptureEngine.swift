@@ -168,18 +168,52 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
     private let writer: MP4RecordingWriter
     private let stateBox: LiveCompositorStateBox
     private let onError: @Sendable (Error) -> Void
+    private let gateLock = NSLock()
+    private var gateOpen: Bool
+    private var latestWarmVideoBuffer: CMSampleBuffer?
 
     init(
         writer: MP4RecordingWriter,
         stateBox: LiveCompositorStateBox,
+        initiallyOpen: Bool = true,
         onError: @escaping @Sendable (Error) -> Void
     ) {
         self.writer = writer
         self.stateBox = stateBox
+        self.gateOpen = initiallyOpen
         self.onError = onError
     }
 
+    /// Opens the recording gate at the exact end of the countdown after SCStream + microphone
+    /// hardware have already warmed up, immediately seeding the latest warm frame so t = 0.000s
+    /// starts instantaneously with zero audio/video startup lag.
+    func openRecordingGate() {
+        gateLock.lock()
+        gateOpen = true
+        let warmBuffer = latestWarmVideoBuffer
+        latestWarmVideoBuffer = nil
+        gateLock.unlock()
+
+        if let warmBuffer {
+            writer.seedWarmFrameIfNeeded(warmBuffer, state: stateBox.snapshot())
+        }
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        gateLock.lock()
+        let isOpen = gateOpen
+        if !isOpen {
+            if type == .screen,
+               CMSampleBufferIsValid(sampleBuffer),
+               CMSampleBufferDataIsReady(sampleBuffer),
+               CMSampleBufferGetImageBuffer(sampleBuffer) != nil {
+                latestWarmVideoBuffer = sampleBuffer
+            }
+            gateLock.unlock()
+            return
+        }
+        gateLock.unlock()
+
         switch type {
         case .screen:
             writer.appendVideo(sampleBuffer, state: stateBox.snapshot())
@@ -557,45 +591,41 @@ public final class ScreenCaptureEngine: ObservableObject {
             Task { await pipEngine.start() }
         }
 
+        // Start SCStream + microphone hardware warm-up IMMEDIATELY while the visual countdown runs,
+        // so CoreAudio/Bluetooth microphone cold-start finishes during the countdown instead of causing
+        // a 3–4s audio delay after recording begins.
         if delay > 0 {
             countdownSecondsRemaining = delay
             let task = Task { @MainActor [weak self] in
                 guard let self else { return }
-                for remaining in stride(from: delay, through: 1, by: -1) {
-                    if Task.isCancelled {
-                        self.countdownOverlay.hide()
-                        return
-                    }
-                    self.countdownSecondsRemaining = remaining
-                    self.statusMessage = "Starting recording in \(remaining)s…"
-                    self.countdownOverlay.show(secondsRemaining: remaining, onScreen: targetScreen)
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                }
-                self.countdownOverlay.hide()
-                if Task.isCancelled { return }
-                self.countdownSecondsRemaining = nil
-                self.countdownTask = nil
                 await self.startRecordingInternal(
                     settings: settings,
                     overrideWindowID: overrideWindowID,
-                    suppressCompositorPiP: suppressCompositorPiP
+                    suppressCompositorPiP: suppressCompositorPiP,
+                    countdownDelay: delay,
+                    countdownScreen: targetScreen
                 )
             }
             self.countdownTask = task
             await task.value
+            self.countdownTask = nil
             return
         }
         await startRecordingInternal(
             settings: settings,
             overrideWindowID: overrideWindowID,
-            suppressCompositorPiP: suppressCompositorPiP
+            suppressCompositorPiP: suppressCompositorPiP,
+            countdownDelay: 0,
+            countdownScreen: targetScreen
         )
     }
 
     private func startRecordingInternal(
         settings: AppSettings,
         overrideWindowID: CGWindowID?,
-        suppressCompositorPiP: Bool
+        suppressCompositorPiP: Bool,
+        countdownDelay: Int = 0,
+        countdownScreen: NSScreen? = nil
     ) async {
         // Everything below suspends several times. The flag stops a second click or shortcut from
         // starting a second stream whose references would overwrite the first.
@@ -795,7 +825,11 @@ public final class ScreenCaptureEngine: ObservableObject {
             )
             pendingWriter = writer
 
-            let bridge = StreamOutputBridge(writer: writer, stateBox: stateBox) { streamError in
+            let bridge = StreamOutputBridge(
+                writer: writer,
+                stateBox: stateBox,
+                initiallyOpen: countdownDelay <= 0
+            ) { streamError in
                 onInterruption(streamError.localizedDescription)
             }
 
@@ -808,7 +842,49 @@ public final class ScreenCaptureEngine: ObservableObject {
                 try stream.addStreamOutput(bridge, type: .microphone, sampleHandlerQueue: audioQueue)
             }
 
+            // Start SCStream + microphone capture immediately so hardware warms up during the countdown!
             try await stream.startCapture()
+
+            if countdownDelay > 0 {
+                for remaining in stride(from: countdownDelay, through: 1, by: -1) {
+                    if Task.isCancelled || startupInterruption != nil {
+                        self.countdownOverlay.hide()
+                        self.countdownSecondsRemaining = nil
+                        try? await stream.stopCapture()
+                        writer.cancel()
+                        activeSessionID = nil
+                        recordingRegionBorderOverlay.hide()
+                        keystrokeOverlay.unpinAfterCapture()
+                        hideTemporaryCustomRegionPiP()
+                        releaseScopedFolder()
+                        if let msg = startupInterruption {
+                            self.errorMessage = msg
+                            self.statusMessage = "Recording interrupted during countdown"
+                        } else {
+                            self.statusMessage = "Recording timer cancelled"
+                        }
+                        return
+                    }
+                    self.countdownSecondsRemaining = remaining
+                    self.statusMessage = "Starting recording in \(remaining)s…"
+                    self.countdownOverlay.show(secondsRemaining: remaining, onScreen: countdownScreen)
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                self.countdownOverlay.hide()
+                self.countdownSecondsRemaining = nil
+                if Task.isCancelled || startupInterruption != nil {
+                    try? await stream.stopCapture()
+                    writer.cancel()
+                    activeSessionID = nil
+                    recordingRegionBorderOverlay.hide()
+                    keystrokeOverlay.unpinAfterCapture()
+                    hideTemporaryCustomRegionPiP()
+                    releaseScopedFolder()
+                    return
+                }
+                // Countdown just hit 0 — microphone & video are already 100% warmed up; open the gate now!
+                bridge.openRecordingGate()
+            }
 
             self.activeWriter = writer
             self.activeStateBox = stateBox
@@ -837,6 +913,8 @@ public final class ScreenCaptureEngine: ObservableObject {
                 }
             }
         } catch {
+            countdownOverlay.hide()
+            countdownSecondsRemaining = nil
             activeSessionID = nil
             pendingWriter?.cancel()
             recordingRegionBorderOverlay.hide()

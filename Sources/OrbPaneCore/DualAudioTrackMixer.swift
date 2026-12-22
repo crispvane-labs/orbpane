@@ -31,9 +31,13 @@ public enum DualAudioTrackMixer {
         let before = audioTracks.count
         guard before > 1 else { return before }
 
-        let tempURL = url.deletingLastPathComponent()
-            .appendingPathComponent("orbpane-mix-\(UUID().uuidString).mp4")
-        defer { try? FileManager.default.removeItem(at: tempURL) }
+        // Stage entirely inside system temporaryDirectory so AVAssetWriter never creates
+        // stray `.sb-...` or `orbpane-mix-...` files inside the user's output folder.
+        let stagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbpane-mix-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        let tempURL = stagingDir.appendingPathComponent("mixed.mp4")
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
 
         try rewriteMixed(asset: asset, audioTracks: audioTracks, to: tempURL)
         let after = audioTrackCount(at: tempURL)
@@ -42,9 +46,13 @@ public enum DualAudioTrackMixer {
         }
 
         if FileManager.default.fileExists(atPath: url.path) {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: tempURL)
-        } else {
+            try FileManager.default.removeItem(at: url)
+        }
+        do {
             try FileManager.default.moveItem(at: tempURL, to: url)
+        } catch {
+            // Cross-volume fallback (e.g. /tmp -> external/cloud drive)
+            try FileManager.default.copyItem(at: tempURL, to: url)
         }
         return audioTrackCount(at: url)
     }
