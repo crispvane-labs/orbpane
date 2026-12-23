@@ -22,11 +22,12 @@ public final class KeystrokeHUDOverlayController {
     private var hostingView: NSHostingView<KeystrokeHUDOverlayView>?
 
     private var repositionPanel: NSPanel?
-    private var onRepositionChanged: ((Double, Double) -> Void)?
+    private var onRepositionChanged: ((Double, Double, UInt32?) -> Void)?
     private var onRepositionClosed: (() -> Void)?
 
     private var normalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX
     private var normalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY
+    private var displayID: UInt32? = nil
     private var isPinnedForCapture = false
 
     public init() {}
@@ -45,9 +46,10 @@ public final class KeystrokeHUDOverlayController {
         return CGWindowID(num)
     }
 
-    public func setNormalizedPosition(x: Double, y: Double) {
+    public func setNormalizedPosition(x: Double, y: Double, displayID: UInt32? = nil) {
         normalizedX = min(max(x, 0.0), 1.0)
         normalizedY = min(max(y, 0.0), 1.0)
+        self.displayID = displayID
         if let panel {
             positionCaptionSafe(panel: panel, size: panel.frame.size)
         }
@@ -56,16 +58,18 @@ public final class KeystrokeHUDOverlayController {
     /// Shows an always-on `⇧ ⌘ 4` sample GUI with a 4-way reposition symbol button and a
     /// red-circle white-cross close button at its top-right corner. Dragging via the reposition
     /// symbol button moves the sample anywhere on screen (always keeping clear of the bottom
-    /// caption band) and persists the last position as the default for subsequent recordings.
+    /// caption band) and persists the last position & display as the default for subsequent recordings.
     public func showRepositionSample(
         normalizedX: Double,
         normalizedY: Double,
-        onPositionChanged: @escaping (Double, Double) -> Void,
+        displayID: UInt32?,
+        onPositionChanged: @escaping (Double, Double, UInt32?) -> Void,
         onClose: @escaping () -> Void
     ) {
         dismissRepositionSample(notifyClose: false)
         self.normalizedX = min(max(normalizedX, 0.0), 1.0)
         self.normalizedY = min(max(normalizedY, 0.0), 1.0)
+        self.displayID = displayID
         self.onRepositionChanged = onPositionChanged
         self.onRepositionClosed = onClose
 
@@ -146,9 +150,11 @@ public final class KeystrokeHUDOverlayController {
             badgeSize: current.size,
             screenFrame: screenFrame
         )
+        let targetDisplayID = (targetScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         self.normalizedX = clampedNorm.x
         self.normalizedY = clampedNorm.y
-        onRepositionChanged?(clampedNorm.x, clampedNorm.y)
+        self.displayID = targetDisplayID
+        onRepositionChanged?(clampedNorm.x, clampedNorm.y, targetDisplayID)
     }
 
     /// Creates the panel and keeps it on screen, practically invisible, while a display is recorded.
@@ -219,8 +225,18 @@ public final class KeystrokeHUDOverlayController {
         }
     }
 
+    private func resolvedTargetScreen() -> NSScreen? {
+        if let savedID = displayID,
+           let matched = NSScreen.screens.first(where: {
+               ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == savedID
+           }) {
+            return matched
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
     private func positionCaptionSafe(panel: NSPanel, size: CGSize) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = resolvedTargetScreen() else { return }
         let origin = KeystrokeHUDPlacementMath.captionSafeOriginInAppKit(
             normalizedX: normalizedX,
             normalizedY: normalizedY,

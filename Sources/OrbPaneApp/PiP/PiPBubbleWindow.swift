@@ -25,7 +25,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 @MainActor
 public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private var onGeometryChanged: ((NormalizedPiPRect) -> Void)?
+    private var onGeometryChanged: ((NormalizedPiPRect, UInt32?) -> Void)?
     private var dragStartMouseGlobal: NSPoint?
     private var dragStartWindowOrigin: NSPoint?
     private var resizeStartMouseGlobal: NSPoint?
@@ -46,15 +46,11 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
     public func show(
         pipEngine: WebcamPiPEngine,
         settingsStore: AppSettingsStore,
-        onGeometryChanged: @escaping (NormalizedPiPRect) -> Void
+        onGeometryChanged: @escaping (NormalizedPiPRect, UInt32?) -> Void
     ) {
         self.onGeometryChanged = onGeometryChanged
-        if let existing = panel {
-            existing.orderFrontRegardless()
-            return
-        }
-
-        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetScreen = Self.resolvedScreen(for: settingsStore.settings.pipDisplayID)
+        let screenFrame = targetScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let normalized = NormalizedPiPRect(
             x: settingsStore.settings.pipNormalizedX,
             y: settingsStore.settings.pipNormalizedY,
@@ -69,12 +65,22 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
             minSide: 140
         )
         let appKitY = screenFrame.origin.y + max(0, screenFrame.height - bounded.origin.y - bounded.height)
-        let initialFrame = NSRect(
+        let targetFrame = NSRect(
             x: screenFrame.origin.x + bounded.origin.x,
             y: appKitY,
             width: bounded.width,
             height: bounded.height
         )
+
+        if let existing = panel {
+            isProgrammaticFrameUpdate = true
+            existing.setFrame(targetFrame, display: true, animate: false)
+            isProgrammaticFrameUpdate = false
+            existing.orderFrontRegardless()
+            return
+        }
+
+        let initialFrame = targetFrame
 
         let newPanel = DraggablePiPPanel(
             contentRect: initialFrame,
@@ -250,12 +256,26 @@ public final class PiPBubbleWindowController: NSObject, NSWindowDelegate {
         publishGeometry()
     }
 
+    private static func resolvedScreen(for displayID: UInt32?) -> NSScreen? {
+        if let savedID = displayID,
+           let matched = NSScreen.screens.first(where: {
+               ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == savedID
+           }) {
+            return matched
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
     private func publishGeometry() {
         guard !isProgrammaticFrameUpdate, let panel else { return }
         // Uses the current display the bubble was dragged onto (supports multi-display setups!)
-        let screenFrame = containerRect ?? (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let activeScreen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let screenFrame = containerRect ?? activeScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let normalized = PiPGeometryMath.normalizedRect(fromAppKitWindowFrame: panel.frame, screenFrame: screenFrame)
-        onGeometryChanged?(normalized)
+        let displayID: UInt32? = containerRect == nil
+            ? (activeScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            : nil
+        onGeometryChanged?(normalized, displayID)
     }
 }
 

@@ -472,7 +472,8 @@ public final class ScreenCaptureEngine: ObservableObject {
     public func syncKeystrokeHUDPosition(from settings: AppSettings) {
         keystrokeOverlay.setNormalizedPosition(
             x: settings.keystrokeHUDNormalizedX,
-            y: settings.keystrokeHUDNormalizedY
+            y: settings.keystrokeHUDNormalizedY,
+            displayID: settings.keystrokeHUDDisplayID
         )
         activeStateBox?.updateKeystrokeHUDPosition(
             normalizedX: settings.keystrokeHUDNormalizedX,
@@ -489,10 +490,12 @@ public final class ScreenCaptureEngine: ObservableObject {
         keystrokeOverlay.showRepositionSample(
             normalizedX: settingsStore.settings.keystrokeHUDNormalizedX,
             normalizedY: settingsStore.settings.keystrokeHUDNormalizedY,
-            onPositionChanged: { [weak self, weak settingsStore] normX, normY in
+            displayID: settingsStore.settings.keystrokeHUDDisplayID,
+            onPositionChanged: { [weak self, weak settingsStore] normX, normY, displayID in
                 guard let self else { return }
                 settingsStore?.settings.keystrokeHUDNormalizedX = normX
                 settingsStore?.settings.keystrokeHUDNormalizedY = normY
+                settingsStore?.settings.keystrokeHUDDisplayID = displayID
                 self.activeStateBox?.updateKeystrokeHUDPosition(normalizedX: normX, normalizedY: normY)
             },
             onClose: { [weak self] in
@@ -535,12 +538,15 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
         pipEngine.syncConfig(from: settingsStore.settings)
         await pipEngine.start()
-        pipWindowController.show(pipEngine: pipEngine, settingsStore: settingsStore) { [weak self] updatedNorm in
+        pipWindowController.show(pipEngine: pipEngine, settingsStore: settingsStore) { [weak self] updatedNorm, updatedDisplayID in
             settingsStore.settings.pipIsCustomPositioned = true
             settingsStore.settings.pipNormalizedX = updatedNorm.x
             settingsStore.settings.pipNormalizedY = updatedNorm.y
             settingsStore.settings.pipNormalizedWidth = updatedNorm.width
             settingsStore.settings.pipNormalizedHeight = updatedNorm.height
+            if let updatedDisplayID {
+                settingsStore.settings.pipDisplayID = updatedDisplayID
+            }
             self?.activeStateBox?.updatePiP(
                 enabled: settingsStore.settings.pipEnabled,
                 normalizedRect: updatedNorm,
@@ -594,6 +600,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         settingsStore.settings.pipNormalizedY = defaultNorm.y
         settingsStore.settings.pipNormalizedWidth = defaultNorm.width
         settingsStore.settings.pipNormalizedHeight = defaultNorm.height
+        settingsStore.settings.pipDisplayID = nil
 
         var targetScreen: NSScreen? = NSScreen.main ?? NSScreen.screens.first
         if settingsStore.settings.captureMode == .fullScreen, let dispID = selectedDisplayID {
@@ -947,7 +954,12 @@ public final class ScreenCaptureEngine: ObservableObject {
                             }
                             if !pipWindowController.isVisible {
                                 let bubbleStore = settingsStore ?? AppSettingsStore()
-                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
+                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self, weak settingsStore] updatedNorm, _ in
+                                    settingsStore?.settings.pipIsCustomPositioned = true
+                                    settingsStore?.settings.pipNormalizedX = updatedNorm.x
+                                    settingsStore?.settings.pipNormalizedY = updatedNorm.y
+                                    settingsStore?.settings.pipNormalizedWidth = updatedNorm.width
+                                    settingsStore?.settings.pipNormalizedHeight = updatedNorm.height
                                     self?.activeStateBox?.updatePiP(
                                         enabled: settings.pipEnabled,
                                         normalizedRect: updatedNorm,
@@ -1003,7 +1015,12 @@ public final class ScreenCaptureEngine: ObservableObject {
                             }
                             if !pipWindowController.isVisible {
                                 let bubbleStore = settingsStore ?? AppSettingsStore()
-                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self] updatedNorm in
+                                pipWindowController.show(pipEngine: pipEngine, settingsStore: bubbleStore) { [weak self, weak settingsStore] updatedNorm, _ in
+                                    settingsStore?.settings.pipIsCustomPositioned = true
+                                    settingsStore?.settings.pipNormalizedX = updatedNorm.x
+                                    settingsStore?.settings.pipNormalizedY = updatedNorm.y
+                                    settingsStore?.settings.pipNormalizedWidth = updatedNorm.width
+                                    settingsStore?.settings.pipNormalizedHeight = updatedNorm.height
                                     self?.activeStateBox?.updatePiP(
                                         enabled: settings.pipEnabled,
                                         normalizedRect: updatedNorm,

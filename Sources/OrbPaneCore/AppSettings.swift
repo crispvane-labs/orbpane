@@ -194,6 +194,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var keystrokeHUDFadeSeconds: Double
     public var keystrokeHUDNormalizedX: Double
     public var keystrokeHUDNormalizedY: Double
+    public var keystrokeHUDDisplayID: UInt32?
 
     public var pipEnabled: Bool
     public var pipShape: PiPShape
@@ -204,6 +205,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var pipNormalizedWidth: Double
     public var pipNormalizedHeight: Double
     public var pipIsCustomPositioned: Bool
+    public var pipDisplayID: UInt32?
 
     public var canvasMode: CanvasMode
     public var textFontFamily: String
@@ -237,6 +239,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keystrokeHUDFadeSeconds: Double = 2.0,
         keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
         keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
+        keystrokeHUDDisplayID: UInt32? = nil,
         pipEnabled: Bool = true,
         pipShape: PiPShape = .circle,
         pipBackgroundMode: PiPBackgroundMode = .transparentPersonOnly,
@@ -246,6 +249,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         pipNormalizedWidth: Double = 0.18,
         pipNormalizedHeight: Double = 0.24,
         pipIsCustomPositioned: Bool = false,
+        pipDisplayID: UInt32? = nil,
         canvasMode: CanvasMode = .screenCapture,
         textFontFamily: String = "System Sans",
         textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
@@ -276,6 +280,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
         self.keystrokeHUDNormalizedX = min(max(keystrokeHUDNormalizedX, 0.0), 1.0)
         self.keystrokeHUDNormalizedY = min(max(keystrokeHUDNormalizedY, 0.0), 1.0)
+        self.keystrokeHUDDisplayID = keystrokeHUDDisplayID
         self.pipEnabled = pipEnabled
         self.pipShape = pipShape
         self.pipBackgroundMode = pipBackgroundMode
@@ -285,6 +290,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pipNormalizedWidth = min(max(pipNormalizedWidth, 0.08), 0.6)
         self.pipNormalizedHeight = min(max(pipNormalizedHeight, 0.08), 0.6)
         self.pipIsCustomPositioned = pipIsCustomPositioned
+        self.pipDisplayID = pipDisplayID
         self.canvasMode = canvasMode
         self.textFontFamily = textFontFamily
         self.textFontColorHex = textFontColorHex
@@ -329,6 +335,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             keystrokeHUDFadeSeconds: value(.keystrokeHUDFadeSeconds, d.keystrokeHUDFadeSeconds),
             keystrokeHUDNormalizedX: value(.keystrokeHUDNormalizedX, d.keystrokeHUDNormalizedX),
             keystrokeHUDNormalizedY: value(.keystrokeHUDNormalizedY, d.keystrokeHUDNormalizedY),
+            keystrokeHUDDisplayID: value(.keystrokeHUDDisplayID, d.keystrokeHUDDisplayID),
             pipEnabled: value(.pipEnabled, d.pipEnabled),
             pipShape: value(.pipShape, d.pipShape),
             pipBackgroundMode: value(.pipBackgroundMode, d.pipBackgroundMode),
@@ -338,6 +345,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             pipNormalizedWidth: value(.pipNormalizedWidth, d.pipNormalizedWidth),
             pipNormalizedHeight: value(.pipNormalizedHeight, d.pipNormalizedHeight),
             pipIsCustomPositioned: value(.pipIsCustomPositioned, d.pipIsCustomPositioned),
+            pipDisplayID: value(.pipDisplayID, d.pipDisplayID),
             canvasMode: value(.canvasMode, d.canvasMode),
             textFontFamily: value(.textFontFamily, d.textFontFamily),
             textFontColorHex: value(.textFontColorHex, d.textFontColorHex),

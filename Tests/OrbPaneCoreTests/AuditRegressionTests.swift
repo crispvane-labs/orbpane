@@ -219,9 +219,23 @@ final class AuditRegressionTests: XCTestCase {
         var settings = AppSettings()
         settings.keystrokeHUDNormalizedX = 0.25
         settings.keystrokeHUDNormalizedY = 0.18
+        settings.keystrokeHUDDisplayID = 42
+        settings.pipNormalizedX = 0.12
+        settings.pipNormalizedY = 0.22
+        settings.pipNormalizedWidth = 0.30
+        settings.pipNormalizedHeight = 0.30
+        settings.pipIsCustomPositioned = true
+        settings.pipDisplayID = 77
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
         XCTAssertEqual(decoded.keystrokeHUDNormalizedX, 0.25, accuracy: 0.0001)
         XCTAssertEqual(decoded.keystrokeHUDNormalizedY, 0.18, accuracy: 0.0001)
+        XCTAssertEqual(decoded.keystrokeHUDDisplayID, 42)
+        XCTAssertEqual(decoded.pipNormalizedX, 0.12, accuracy: 0.0001)
+        XCTAssertEqual(decoded.pipNormalizedY, 0.22, accuracy: 0.0001)
+        XCTAssertEqual(decoded.pipNormalizedWidth, 0.30, accuracy: 0.0001)
+        XCTAssertEqual(decoded.pipNormalizedHeight, 0.30, accuracy: 0.0001)
+        XCTAssertTrue(decoded.pipIsCustomPositioned)
+        XCTAssertEqual(decoded.pipDisplayID, 77)
     }
 }
