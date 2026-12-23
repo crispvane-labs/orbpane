@@ -34,7 +34,7 @@ final class Feature1CoreTests: XCTestCase {
         )
         XCTAssertEqual(clamped.virtualPointerScale, 4.0)
         XCTAssertEqual(clamped.pipNormalizedX, 0.0)
-        XCTAssertEqual(clamped.pipNormalizedY, 0.95)
+        XCTAssertEqual(clamped.pipNormalizedY, 1.0)
         XCTAssertEqual(clamped.pipNormalizedWidth, 0.08)
         XCTAssertEqual(clamped.pipNormalizedHeight, 0.6)
     }

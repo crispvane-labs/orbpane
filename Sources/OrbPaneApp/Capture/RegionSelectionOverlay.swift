@@ -22,12 +22,22 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
     private var resizeHandlePanel: NSPanel?
     private var moveHandlePanel: NSPanel?
     private var hiddenWindows: [NSWindow] = []
+    private var pendingStartCallback: (() -> Void)?
 
     public override init() {
         super.init()
     }
 
     public var isPresented: Bool { panel != nil }
+
+    /// Triggers Start Recording for the currently open Custom Region selector (invoked by the
+    /// always-on macOS menu bar widget's Start Recording button).
+    @discardableResult
+    public func triggerStartFromMenuBar() -> Bool {
+        guard let callback = pendingStartCallback, panel != nil else { return false }
+        callback()
+        return true
+    }
 
     public func present(
         initialNormalized: NormalizedRegionRect,
@@ -89,26 +99,28 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         overlayPanel.minSize = NSSize(width: 280, height: 200)
         overlayPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
+        let startAction: () -> Void = { [weak self, weak overlayPanel] in
+            guard let overlayPanel else { return }
+            // Use the exact multi-display global frame (supports spanning 2+ connected live displays!)
+            let globalFrame = overlayPanel.frame
+            let targetScreen = overlayPanel.screen ?? screen
+            let targetDisplayFrame = targetScreen.frame
+            let targetDisplayID: CGDirectDisplayID? = (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+                .map { CGDirectDisplayID($0.uint32Value) }
+            let localRect = CaptureRegionMath.appKitToDisplayLocalRect(globalFrame, displayFrame: targetDisplayFrame)
+            let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
+            // Keep OrbPane's home window hidden during the Custom Region recording;
+            // ScreenCaptureEngine.stopRecording() restores it once recording stops.
+            self?.dismiss()
+            onStartRecording(normalized, targetDisplayID, globalFrame)
+        }
+        self.pendingStartCallback = startAction
+
         let rootView = RegionFrameOverlayView(
             pipEngine: pipEngine,
             settingsStore: settingsStore,
             onResizeEdge: { [weak self] edge, dx, dy in
                 self?.resizeEdge(edge, deltaX: dx, deltaY: dy)
-            },
-            onStartRecording: { [weak self, weak overlayPanel] in
-                guard let overlayPanel else { return }
-                // Use the exact multi-display global frame (supports spanning 2+ connected live displays!)
-                let globalFrame = overlayPanel.frame
-                let targetScreen = overlayPanel.screen ?? screen
-                let targetDisplayFrame = targetScreen.frame
-                let targetDisplayID: CGDirectDisplayID? = (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
-                    .map { CGDirectDisplayID($0.uint32Value) }
-                let localRect = CaptureRegionMath.appKitToDisplayLocalRect(globalFrame, displayFrame: targetDisplayFrame)
-                let normalized = CaptureRegionMath.normalizedRect(from: localRect, displaySize: targetDisplayFrame.size)
-                // Keep OrbPane's home window hidden during the Custom Region recording;
-                // ScreenCaptureEngine.stopRecording() restores it once recording stops.
-                self?.dismiss()
-                onStartRecording(normalized, targetDisplayID, globalFrame)
             },
             onCancel: { [weak self] in
                 self?.dismissAndRestoreWindows()
@@ -302,6 +314,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
     }
 
     public func dismiss() {
+        pendingStartCallback = nil
         panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
@@ -366,47 +379,7 @@ public final class RecordingRegionBorderOverlayController {
         borderPanel.contentView = NSHostingView(rootView: RecordingRegionBorderView())
         borderPanel.orderFrontRegardless()
         self.panel = borderPanel
-
-        // Place the uncaptured "Stop Recording" button at the top-right corner OUTSIDE the custom region box
-        let btnSize = NSSize(width: 146, height: 38)
-        let targetScreen = NSScreen.screens.first(where: { $0.frame.intersects(globalAppKitRect) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let gap: CGFloat = 8
-        let aboveY = insetFrame.maxY + gap
-        let btnOrigin: CGPoint
-        if aboveY + btnSize.height <= screenFrame.maxY {
-            // Directly above the top-right corner of the box
-            let x = min(max(screenFrame.minX, insetFrame.maxX - btnSize.width), screenFrame.maxX - btnSize.width)
-            btnOrigin = CGPoint(x: x, y: aboveY)
-        } else if insetFrame.maxX + gap + btnSize.width <= screenFrame.maxX {
-            // Immediately to the right of the top-right corner if box touches the top of the screen
-            let y = min(max(screenFrame.minY, insetFrame.maxY - btnSize.height), screenFrame.maxY - btnSize.height)
-            btnOrigin = CGPoint(x: insetFrame.maxX + gap, y: y)
-        } else {
-            // Fallback: immediately below the top-right edge clamped inside visible screen
-            let x = min(max(screenFrame.minX, insetFrame.maxX - btnSize.width), screenFrame.maxX - btnSize.width)
-            let y = max(screenFrame.minY, min(screenFrame.maxY - btnSize.height, insetFrame.minY - gap - btnSize.height))
-            btnOrigin = CGPoint(x: x, y: y)
-        }
-
-        let btnPanel = NSPanel(
-            contentRect: NSRect(origin: btnOrigin, size: btnSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        btnPanel.level = .statusBar
-        btnPanel.isOpaque = false
-        btnPanel.backgroundColor = .clear
-        btnPanel.hasShadow = true
-        btnPanel.ignoresMouseEvents = false
-        btnPanel.sharingType = .none
-        btnPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        btnPanel.contentView = NSHostingView(rootView: CustomRegionStopButtonView(onStop: onStopRecording))
-        btnPanel.orderFrontRegardless()
-        self.stopButtonPanel = btnPanel
+        self.stopButtonPanel = nil
     }
 
     public func hide() {
@@ -736,7 +709,6 @@ private struct RegionFrameOverlayView: View {
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var settingsStore: AppSettingsStore
     let onResizeEdge: (CustomRegionBorderEdge, CGFloat, CGFloat) -> Void
-    let onStartRecording: () -> Void
     let onCancel: () -> Void
 
     @State private var dragStartX: CGFloat?
@@ -805,7 +777,6 @@ private struct RegionFrameOverlayView: View {
                         )
 
                     HStack(spacing: 8) {
-                        MonochromeButton("Start Recording", isActive: false, action: onStartRecording)
                         MonochromeButton(
                             settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
                             isActive: settingsStore.settings.pipEnabled
@@ -872,6 +843,7 @@ private struct RegionFrameOverlayView: View {
                             }
                         }
                         .frame(width: pipRect.width, height: pipRect.height)
+                        .clipped()
                         .contentShape(Rectangle())
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 1, coordinateSpace: .named("customRegionBox"))
@@ -943,6 +915,7 @@ private struct RegionFrameOverlayView: View {
                     }
                     .frame(width: pipRect.width, height: pipRect.height)
                     .position(x: pipRect.midX, y: pipRect.midY)
+                    .zIndex(20)
                 }
             }
             .coordinateSpace(name: "customRegionBox")

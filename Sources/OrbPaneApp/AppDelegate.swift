@@ -104,7 +104,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "OrbPane — Recording starts in \(remaining)s"
             statusMenuHeaderItem?.title = "Starting in \(remaining)s…"
             statusMenuPrimaryActionItem?.title = "Cancel Timer (\(remaining)s)"
-            showMenuBarLiveTimerPill(label: "\(remaining)s", isCountdown: true)
+            showMenuBarAlwaysOnWidget(timerLabel: "\(remaining)s", actionLabel: "Cancel Timer", state: .countdown)
         } else if captureEngine.isRecording {
             let duration = captureEngine.formattedElapsedTime
             if let base = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "OrbPane Recording") {
@@ -118,7 +118,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "OrbPane — Recording (\(duration))"
             statusMenuHeaderItem?.title = "Recording — \(duration)"
             statusMenuPrimaryActionItem?.title = "Stop Recording (\(duration))"
-            showMenuBarLiveTimerPill(label: duration, isCountdown: false)
+            showMenuBarAlwaysOnWidget(timerLabel: duration, actionLabel: "Stop Recording", state: .recording)
         } else {
             let img = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "OrbPane")
             img?.isTemplate = true
@@ -129,27 +129,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "OrbPane — Ready to Record"
             statusMenuHeaderItem?.title = "OrbPane — Ready"
             statusMenuPrimaryActionItem?.title = "Start Recording"
-            hideMenuBarLiveTimerPill()
+            showMenuBarAlwaysOnWidget(timerLabel: "00:00", actionLabel: "Start Recording", state: .idle)
         }
     }
 
-    /// Displays an uncaptured (`sharingType = .none`) live recording duration pill directly inside
-    /// the macOS menu bar strip (clear of the MacBook Pro notch) so the live ticking timer is always
-    /// visible even when a crowded menu bar or notch hides `NSStatusItem`.
-    private func showMenuBarLiveTimerPill(label: String, isCountdown: Bool) {
+    /// Always-on, uncaptured (`sharingType = .none`) macOS menu bar widget positioned cleanly in the
+    /// top menu bar strip (clear of the MacBook Pro notch) displaying the live dynamic moving timer on
+    /// the left and the single Start Recording / Stop Recording button immediately to its right.
+    private func showMenuBarAlwaysOnWidget(
+        timerLabel: String,
+        actionLabel: String,
+        state: MenuBarWidgetRecordingState
+    ) {
         let view = MenuBarLiveTimerPillView(
-            label: label,
-            isCountdown: isCountdown,
-            onTap: { [weak self] in
+            timerLabel: timerLabel,
+            actionLabel: actionLabel,
+            state: state,
+            onAction: { [weak self] in
                 self?.menuBarPrimaryAction()
             }
         )
-        let size = NSSize(width: isCountdown ? 72 : 92, height: 22)
+        let host: NSHostingView<MenuBarLiveTimerPillView>
+        if let existingHost = menuBarTimerPillHost {
+            existingHost.rootView = view
+            host = existingHost
+        } else {
+            host = NSHostingView(rootView: view)
+        }
+        let fitting = host.fittingSize
+        let size = NSSize(width: max(188, ceil(fitting.width)), height: 24)
         let screen = NSScreen.main ?? NSScreen.screens.first
         let origin = Self.menuBarPillOrigin(for: size, on: screen)
 
-        if let existing = menuBarTimerPillPanel, let host = menuBarTimerPillHost {
-            host.rootView = view
+        if let existing = menuBarTimerPillPanel {
             existing.setFrame(NSRect(origin: origin, size: size), display: true)
             if !existing.isVisible {
                 existing.orderFrontRegardless()
@@ -157,7 +169,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let host = NSHostingView(rootView: view)
         let panel = NSPanel(
             contentRect: NSRect(origin: origin, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -188,8 +199,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let y = screen.frame.maxY - menuBarHeight + max(0, (menuBarHeight - size.height) / 2.0)
         // On notched MacBook Pros, place cleanly inside the right edge of auxiliaryTopLeftArea
         // (immediately left of the camera notch, completely unobstructed by right-side icons).
-        if let leftSafe = screen.auxiliaryTopLeftArea, leftSafe.width > size.width + 120 {
-            let x = leftSafe.maxX - size.width - 10
+        if let leftSafe = screen.auxiliaryTopLeftArea, leftSafe.width > size.width + 60 {
+            let x = leftSafe.maxX - size.width - 8
             return CGPoint(x: x, y: y)
         }
         // On non-notched displays, center cleanly in the top menu bar strip.
@@ -202,6 +213,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if captureEngine.isRecording {
             Task { @MainActor in
                 await captureEngine.stopRecording()
+            }
+        } else if captureEngine.startActiveCustomRegionIfPresented() {
+            // Started Custom Region recording directly from the open Custom Region selector
+            return
+        } else if studioCanvasController.isVisible, let canvasWinID = studioCanvasController.windowID {
+            Task { @MainActor in
+                await captureEngine.startRecordingStudioCanvas(
+                    windowID: canvasWinID,
+                    settings: settingsStore.settings
+                )
             }
         } else {
             Task { @MainActor in
@@ -617,34 +638,57 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private enum MenuBarWidgetRecordingState {
+    case idle
+    case countdown
+    case recording
+}
+
 private struct MenuBarLiveTimerPillView: View {
-    let label: String
-    let isCountdown: Bool
-    let onTap: () -> Void
+    let timerLabel: String
+    let actionLabel: String
+    let state: MenuBarWidgetRecordingState
+    let onAction: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 5) {
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Circle()
-                    .fill(isCountdown ? Color.white : Color.red)
-                    .frame(width: 8, height: 8)
-                Text(label)
-                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .fill(state == .recording ? Color.red : Color.white)
+                    .frame(width: 7, height: 7)
+                Text(timerLabel)
+                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
+                    .fixedSize()
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.black.opacity(0.92))
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(Color.white.opacity(0.85), lineWidth: 1)
+            .padding(.leading, 8)
+
+            Button(action: onAction) {
+                Text(actionLabel)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.white)
                     )
-            )
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 3)
+            .padding(.vertical, 2)
         }
-        .buttonStyle(.plain)
-        .help(isCountdown ? "Click to cancel recording timer" : "Click to stop recording")
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.black.opacity(0.94))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(Color.white.opacity(0.85), lineWidth: 1)
+                )
+        )
+        .help("OrbPane Menu Bar Widget — \(actionLabel)")
     }
 }

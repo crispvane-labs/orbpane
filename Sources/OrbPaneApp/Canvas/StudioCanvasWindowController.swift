@@ -86,6 +86,10 @@ public final class StudioCanvasWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    public var isVisible: Bool {
+        window?.isVisible ?? false
+    }
+
     public var windowID: CGWindowID? {
         guard let num = window?.windowNumber, num > 0 else { return nil }
         return CGWindowID(num)
@@ -252,6 +256,12 @@ private struct StudioCanvasRootView: View {
 
                     Spacer()
 
+                    if captureEngine.lastRecordedURL != nil {
+                        MonochromeButton("Reveal Last Recorded File", isActive: false) {
+                            captureEngine.revealLastRecordingInFinder()
+                        }
+                    }
+
                     MonochromeButton(
                         settingsStore.settings.pipEnabled ? "PiP Bubble On" : "PiP Bubble Off",
                         isActive: settingsStore.settings.pipEnabled,
@@ -260,29 +270,6 @@ private struct StudioCanvasRootView: View {
                         settingsStore.settings.pipEnabled.toggle()
                         Task { await captureEngine.syncPiPVisibility(settingsStore: settingsStore) }
                         noteController.refreshExclusionAndFont?()
-                    }
-
-                    if let remaining = captureEngine.countdownSecondsRemaining {
-                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: false, minWidth: 132) {
-                            captureEngine.cancelCountdown()
-                        }
-                    } else if captureEngine.isRecording {
-                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: false, minWidth: 132) {
-                            Task { await captureEngine.stopRecording() }
-                        }
-                    } else {
-                        MonochromeButton("Start Recording", isActive: false, minWidth: 132) {
-                            Task {
-                                if let winID = getWindowID() {
-                                    await captureEngine.startRecordingStudioCanvas(
-                                        windowID: winID,
-                                        settings: settingsStore.settings
-                                    )
-                                } else {
-                                    await captureEngine.startRecording(settings: settingsStore.settings)
-                                }
-                            }
-                        }
                     }
                 }
 

@@ -288,8 +288,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pipShape = pipShape
         self.pipBackgroundMode = pipBackgroundMode
         self.pipSolidColorHex = pipSolidColorHex
-        self.pipNormalizedX = min(max(pipNormalizedX, 0.0), 0.95)
-        self.pipNormalizedY = min(max(pipNormalizedY, 0.0), 0.95)
+        self.pipNormalizedX = min(max(pipNormalizedX, 0.0), 1.0)
+        self.pipNormalizedY = min(max(pipNormalizedY, 0.0), 1.0)
         self.pipNormalizedWidth = min(max(pipNormalizedWidth, 0.08), 0.6)
         self.pipNormalizedHeight = min(max(pipNormalizedHeight, 0.08), 0.6)
         self.pipIsCustomPositioned = pipIsCustomPositioned

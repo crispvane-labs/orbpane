@@ -125,30 +125,9 @@ public struct MainRecorderView: View {
                     .foregroundStyle(palette.secondaryText)
             }
             Spacer()
-            if let remaining = captureEngine.countdownSecondsRemaining {
-                MonochromeButton(
-                    "Cancel Timer (\(remaining)s)",
-                    isActive: false
-                ) {
-                    captureEngine.cancelCountdown()
-                }
-            } else if captureEngine.isRecording {
-                MonochromeButton(
-                    "Stop Recording (\(captureEngine.formattedElapsedTime))",
-                    isActive: false
-                ) {
-                    Task { await captureEngine.stopRecording() }
-                }
-            } else {
-                HStack(spacing: 10) {
-                    if captureEngine.lastRecordedURL != nil {
-                        MonochromeButton("Reveal Last Recorded File", isActive: false) {
-                            captureEngine.revealLastRecordingInFinder()
-                        }
-                    }
-                    MonochromeButton("Start Recording", isActive: false) {
-                        Task { await captureEngine.startRecording(settings: settingsStore.settings) }
-                    }
+            if captureEngine.lastRecordedURL != nil {
+                MonochromeButton("Reveal Last Recorded File", isActive: false) {
+                    captureEngine.revealLastRecordingInFinder()
                 }
             }
         }

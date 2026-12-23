@@ -477,6 +477,12 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
     }
 
+    /// Triggers Start Recording from the currently open Custom Region selector (if presented).
+    @discardableResult
+    public func startActiveCustomRegionIfPresented() -> Bool {
+        regionOverlay.triggerStartFromMenuBar()
+    }
+
     /// Optional external overlay window ID provider (e.g., macOS menu bar live timer pill)
     /// so it is excluded from ScreenCaptureKit output in addition to `sharingType = .none`.
     public var extraExcludedWindowIDsProvider: (() -> [CGWindowID])?
