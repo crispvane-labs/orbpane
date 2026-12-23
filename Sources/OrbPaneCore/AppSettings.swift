@@ -195,6 +195,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var keystrokeHUDNormalizedX: Double
     public var keystrokeHUDNormalizedY: Double
     public var keystrokeHUDDisplayID: UInt32?
+    public var keystrokeHUDScale: Double
 
     public var pipEnabled: Bool
     public var pipShape: PiPShape
@@ -240,6 +241,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
         keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
         keystrokeHUDDisplayID: UInt32? = nil,
+        keystrokeHUDScale: Double = 1.0,
         pipEnabled: Bool = true,
         pipShape: PiPShape = .circle,
         pipBackgroundMode: PiPBackgroundMode = .transparentPersonOnly,
@@ -281,6 +283,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.keystrokeHUDNormalizedX = min(max(keystrokeHUDNormalizedX, 0.0), 1.0)
         self.keystrokeHUDNormalizedY = min(max(keystrokeHUDNormalizedY, 0.0), 1.0)
         self.keystrokeHUDDisplayID = keystrokeHUDDisplayID
+        self.keystrokeHUDScale = min(max(keystrokeHUDScale, 0.6), 2.5)
         self.pipEnabled = pipEnabled
         self.pipShape = pipShape
         self.pipBackgroundMode = pipBackgroundMode
@@ -336,6 +339,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             keystrokeHUDNormalizedX: value(.keystrokeHUDNormalizedX, d.keystrokeHUDNormalizedX),
             keystrokeHUDNormalizedY: value(.keystrokeHUDNormalizedY, d.keystrokeHUDNormalizedY),
             keystrokeHUDDisplayID: value(.keystrokeHUDDisplayID, d.keystrokeHUDDisplayID),
+            keystrokeHUDScale: value(.keystrokeHUDScale, d.keystrokeHUDScale),
             pipEnabled: value(.pipEnabled, d.pipEnabled),
             pipShape: value(.pipShape, d.pipShape),
             pipBackgroundMode: value(.pipBackgroundMode, d.pipBackgroundMode),

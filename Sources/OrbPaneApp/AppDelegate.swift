@@ -14,6 +14,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var helpWindows: [HelpTopic: NSWindow] = [:]
     private var appearanceMenuItems: [AppearanceMode: NSMenuItem] = [:]
     private var statusItem: NSStatusItem?
+    private var statusMenuHeaderItem: NSMenuItem?
+    private var statusMenuPrimaryActionItem: NSMenuItem?
+    private var menuBarTimerPillPanel: NSPanel?
+    private var menuBarTimerPillHost: NSHostingView<MenuBarLiveTimerPillView>?
     private var statusCancellables = Set<AnyCancellable>()
     private var localShortcutMonitor: Any?
     private var globalShortcutMonitor: Any?
@@ -33,7 +37,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupMenuBarStatusWidget() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "com.crispvanelabs.orbpane.statusitem"
+        item.isVisible = true
+
+        let menu = NSMenu(title: "OrbPane")
+        let header = NSMenuItem(title: "OrbPane — Ready", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        let primaryAction = NSMenuItem(title: "Start Recording", action: #selector(menuBarPrimaryAction), keyEquivalent: "")
+        primaryAction.target = self
+        menu.addItem(primaryAction)
+        menu.addItem(.separator())
+
+        let openMain = NSMenuItem(title: "Open OrbPane", action: #selector(showMainWindow), keyEquivalent: "")
+        openMain.target = self
+        menu.addItem(openMain)
+
+        let openCanvas = NSMenuItem(title: "Open Studio Canvas", action: #selector(showStudioCanvasWindow), keyEquivalent: "")
+        openCanvas.target = self
+        menu.addItem(openCanvas)
+
+        let openSettings = NSMenuItem(title: "Settings…", action: #selector(showSettingsWindow), keyEquivalent: "")
+        openSettings.target = self
+        menu.addItem(openSettings)
+
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "Quit OrbPane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+
+        item.menu = menu
         self.statusItem = item
+        self.statusMenuHeaderItem = header
+        self.statusMenuPrimaryActionItem = primaryAction
+
+        captureEngine.extraExcludedWindowIDsProvider = { [weak self] in
+            guard let num = self?.menuBarTimerPillPanel?.windowNumber, num > 0 else { return [] }
+            return [CGWindowID(num)]
+        }
+
         updateMenuBarStatusWidget()
 
         Publishers.CombineLatest3(
@@ -51,17 +92,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateMenuBarStatusWidget() {
         guard let item = statusItem, let button = item.button else { return }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        button.font = font
 
         if let remaining = captureEngine.countdownSecondsRemaining {
             let img = NSImage(systemSymbolName: "timer", accessibilityDescription: "OrbPane Countdown")
             img?.isTemplate = true
             button.image = img
             button.imagePosition = .imageLeading
-            button.attributedTitle = NSAttributedString(
-                string: " \(remaining)s",
-                attributes: [.font: font]
-            )
+            button.title = " \(remaining)s"
+            button.sizeToFit()
             button.toolTip = "OrbPane — Recording starts in \(remaining)s"
+            statusMenuHeaderItem?.title = "Starting in \(remaining)s…"
+            statusMenuPrimaryActionItem?.title = "Cancel Timer (\(remaining)s)"
+            showMenuBarLiveTimerPill(label: "\(remaining)s", isCountdown: true)
         } else if captureEngine.isRecording {
             let duration = captureEngine.formattedElapsedTime
             if let base = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "OrbPane Recording") {
@@ -70,79 +113,101 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 button.image = colored
             }
             button.imagePosition = .imageLeading
-            button.attributedTitle = NSAttributedString(
-                string: " \(duration)",
-                attributes: [.font: font]
-            )
+            button.title = " \(duration)"
+            button.sizeToFit()
             button.toolTip = "OrbPane — Recording (\(duration))"
+            statusMenuHeaderItem?.title = "Recording — \(duration)"
+            statusMenuPrimaryActionItem?.title = "Stop Recording (\(duration))"
+            showMenuBarLiveTimerPill(label: duration, isCountdown: false)
         } else {
             let img = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "OrbPane")
             img?.isTemplate = true
             button.image = img
             button.imagePosition = .imageOnly
             button.title = ""
-            button.attributedTitle = NSAttributedString(string: "")
+            button.sizeToFit()
             button.toolTip = "OrbPane — Ready to Record"
+            statusMenuHeaderItem?.title = "OrbPane — Ready"
+            statusMenuPrimaryActionItem?.title = "Start Recording"
+            hideMenuBarLiveTimerPill()
+        }
+    }
+
+    /// Displays an uncaptured (`sharingType = .none`) live recording duration pill directly inside
+    /// the macOS menu bar strip (clear of the MacBook Pro notch) so the live ticking timer is always
+    /// visible even when a crowded menu bar or notch hides `NSStatusItem`.
+    private func showMenuBarLiveTimerPill(label: String, isCountdown: Bool) {
+        let view = MenuBarLiveTimerPillView(
+            label: label,
+            isCountdown: isCountdown,
+            onTap: { [weak self] in
+                self?.menuBarPrimaryAction()
+            }
+        )
+        let size = NSSize(width: isCountdown ? 72 : 92, height: 22)
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let origin = Self.menuBarPillOrigin(for: size, on: screen)
+
+        if let existing = menuBarTimerPillPanel, let host = menuBarTimerPillHost {
+            host.rootView = view
+            existing.setFrame(NSRect(origin: origin, size: size), display: true)
+            if !existing.isVisible {
+                existing.orderFrontRegardless()
+            }
+            return
         }
 
-        let menu = NSMenu(title: "OrbPane")
-        if let remaining = captureEngine.countdownSecondsRemaining {
-            let header = NSMenuItem(title: "Starting in \(remaining)s…", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-            let cancelItem = NSMenuItem(title: "Cancel Timer", action: #selector(menuBarCancelTimer), keyEquivalent: "")
-            cancelItem.target = self
-            menu.addItem(cancelItem)
+        let host = NSHostingView(rootView: view)
+        let panel = NSPanel(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.contentView = host
+        panel.orderFrontRegardless()
+        self.menuBarTimerPillHost = host
+        self.menuBarTimerPillPanel = panel
+    }
+
+    private func hideMenuBarLiveTimerPill() {
+        menuBarTimerPillPanel?.orderOut(nil)
+        menuBarTimerPillPanel = nil
+        menuBarTimerPillHost = nil
+    }
+
+    private static func menuBarPillOrigin(for size: NSSize, on screen: NSScreen?) -> CGPoint {
+        guard let screen else { return CGPoint(x: 240, y: 874) }
+        let menuBarHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
+        let y = screen.frame.maxY - menuBarHeight + max(0, (menuBarHeight - size.height) / 2.0)
+        // On notched MacBook Pros, place cleanly inside the right edge of auxiliaryTopLeftArea
+        // (immediately left of the camera notch, completely unobstructed by right-side icons).
+        if let leftSafe = screen.auxiliaryTopLeftArea, leftSafe.width > size.width + 120 {
+            let x = leftSafe.maxX - size.width - 10
+            return CGPoint(x: x, y: y)
+        }
+        // On non-notched displays, center cleanly in the top menu bar strip.
+        return CGPoint(x: screen.frame.midX - size.width / 2.0, y: y)
+    }
+
+    @objc private func menuBarPrimaryAction() {
+        if captureEngine.countdownSecondsRemaining != nil {
+            captureEngine.cancelCountdown()
         } else if captureEngine.isRecording {
-            let duration = captureEngine.formattedElapsedTime
-            let header = NSMenuItem(title: "Recording — \(duration)", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-            let stopItem = NSMenuItem(title: "Stop Recording (\(duration))", action: #selector(menuBarStopRecording), keyEquivalent: "")
-            stopItem.target = self
-            menu.addItem(stopItem)
+            Task { @MainActor in
+                await captureEngine.stopRecording()
+            }
         } else {
-            let startItem = NSMenuItem(title: "Start Recording", action: #selector(menuBarStartRecording), keyEquivalent: "")
-            startItem.target = self
-            menu.addItem(startItem)
+            Task { @MainActor in
+                await captureEngine.startRecording(settings: settingsStore.settings)
+            }
         }
-
-        menu.addItem(.separator())
-
-        let openMain = NSMenuItem(title: "Open OrbPane", action: #selector(showMainWindow), keyEquivalent: "")
-        openMain.target = self
-        menu.addItem(openMain)
-
-        let openCanvas = NSMenuItem(title: "Open Studio Canvas", action: #selector(showStudioCanvasWindow), keyEquivalent: "")
-        openCanvas.target = self
-        menu.addItem(openCanvas)
-
-        let openSettings = NSMenuItem(title: "Settings…", action: #selector(showSettingsWindow), keyEquivalent: "")
-        openSettings.target = self
-        menu.addItem(openSettings)
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "Quit OrbPane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quitItem)
-
-        item.menu = menu
-    }
-
-    @objc private func menuBarStartRecording() {
-        Task { @MainActor in
-            await captureEngine.startRecording(settings: settingsStore.settings)
-        }
-    }
-
-    @objc private func menuBarStopRecording() {
-        Task { @MainActor in
-            await captureEngine.stopRecording()
-        }
-    }
-
-    @objc private func menuBarCancelTimer() {
-        captureEngine.cancelCountdown()
     }
 
     private func installShortcutDispatchMonitors() {
@@ -253,6 +318,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             globalShortcutMonitor = nil
         }
         statusCancellables.removeAll()
+        hideMenuBarLiveTimerPill()
         if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
@@ -548,5 +614,37 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = mainMenu
         refreshAppearanceMenuTitles(activeMode: settingsStore.settings.appearanceMode)
+    }
+}
+
+private struct MenuBarLiveTimerPillView: View {
+    let label: String
+    let isCountdown: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isCountdown ? Color.white : Color.red)
+                    .frame(width: 8, height: 8)
+                Text(label)
+                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.black.opacity(0.92))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(Color.white.opacity(0.85), lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help(isCountdown ? "Click to cancel recording timer" : "Click to stop recording")
     }
 }

@@ -22,12 +22,15 @@ public final class KeystrokeHUDOverlayController {
     private var hostingView: NSHostingView<KeystrokeHUDOverlayView>?
 
     private var repositionPanel: NSPanel?
+    private var repositionHostingView: NSHostingView<KeystrokeHUDRepositionSampleView>?
     private var onRepositionChanged: ((Double, Double, UInt32?) -> Void)?
+    private var onScaleChanged: ((Double) -> Void)?
     private var onRepositionClosed: (() -> Void)?
 
     private var normalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX
     private var normalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY
     private var displayID: UInt32? = nil
+    private var hudScale: Double = 1.0
     private var isPinnedForCapture = false
 
     public init() {}
@@ -46,45 +49,42 @@ public final class KeystrokeHUDOverlayController {
         return CGWindowID(num)
     }
 
-    public func setNormalizedPosition(x: Double, y: Double, displayID: UInt32? = nil) {
+    public func setNormalizedPosition(x: Double, y: Double, displayID: UInt32? = nil, scale: Double? = nil) {
         normalizedX = min(max(x, 0.0), 1.0)
         normalizedY = min(max(y, 0.0), 1.0)
         self.displayID = displayID
+        if let scale {
+            self.hudScale = min(max(scale, 0.6), 2.5)
+        }
         if let panel {
             positionCaptionSafe(panel: panel, size: panel.frame.size)
         }
     }
 
-    /// Shows an always-on `⇧ ⌘ 4` sample GUI with a 4-way reposition symbol button and a
-    /// red-circle white-cross close button at its top-right corner. Dragging via the reposition
-    /// symbol button moves the sample anywhere on screen (always keeping clear of the bottom
-    /// caption band) and persists the last position & display as the default for subsequent recordings.
+    /// Shows an always-on `⇧ ⌘ 4` sample GUI with a Resize (`⤢`) symbol button, a 4-way Reposition
+    /// symbol button, and a red-circle white-cross close button at its top-right corner.
     public func showRepositionSample(
         normalizedX: Double,
         normalizedY: Double,
         displayID: UInt32?,
+        scale: Double,
         onPositionChanged: @escaping (Double, Double, UInt32?) -> Void,
+        onScaleChanged: @escaping (Double) -> Void,
         onClose: @escaping () -> Void
     ) {
         dismissRepositionSample(notifyClose: false)
         self.normalizedX = min(max(normalizedX, 0.0), 1.0)
         self.normalizedY = min(max(normalizedY, 0.0), 1.0)
         self.displayID = displayID
+        self.hudScale = min(max(scale, 0.6), 2.5)
         self.onRepositionChanged = onPositionChanged
+        self.onScaleChanged = onScaleChanged
         self.onRepositionClosed = onClose
 
-        let sampleView = KeystrokeHUDRepositionSampleView(
-            tokens: ["⇧", "⌘", "4"],
-            onDragDelta: { [weak self] dx, dy in
-                self?.moveRepositionSample(deltaX: dx, deltaY: dy)
-            },
-            onClose: { [weak self] in
-                self?.dismissRepositionSample(notifyClose: true)
-            }
-        )
+        let sampleView = makeRepositionSampleView()
         let host = NSHostingView(rootView: sampleView)
         let fitting = host.fittingSize
-        let size = CGSize(width: max(fitting.width, 220), height: max(fitting.height, 92))
+        let size = CGSize(width: max(fitting.width, 180), height: max(fitting.height, 76))
 
         let newPanel = KeystrokeRepositionPanel(
             contentRect: NSRect(origin: .zero, size: size),
@@ -102,14 +102,55 @@ public final class KeystrokeHUDOverlayController {
         newPanel.contentView = host
         positionCaptionSafe(panel: newPanel, size: size)
         newPanel.orderFrontRegardless()
+        self.repositionHostingView = host
         self.repositionPanel = newPanel
+    }
+
+    private func makeRepositionSampleView() -> KeystrokeHUDRepositionSampleView {
+        KeystrokeHUDRepositionSampleView(
+            tokens: ["⇧", "⌘", "4"],
+            scale: hudScale,
+            onResizeDelta: { [weak self] dx, dy in
+                self?.resizeRepositionSample(deltaX: dx, deltaY: dy)
+            },
+            onDragDelta: { [weak self] dx, dy in
+                self?.moveRepositionSample(deltaX: dx, deltaY: dy)
+            },
+            onClose: { [weak self] in
+                self?.dismissRepositionSample(notifyClose: true)
+            }
+        )
+    }
+
+    private func resizeRepositionSample(deltaX: CGFloat, deltaY: CGFloat) {
+        guard let samplePanel = repositionPanel, let host = repositionHostingView else { return }
+        // Dragging right/up enlarges, dragging left/down shrinks
+        let delta = (deltaX + deltaY) / 180.0
+        let nextScale = min(max(hudScale + Double(delta), 0.6), 2.5)
+        guard abs(nextScale - hudScale) > 0.002 else { return }
+        hudScale = nextScale
+        host.rootView = makeRepositionSampleView()
+        let fitting = host.fittingSize
+        let newSize = CGSize(width: max(fitting.width, 160), height: max(fitting.height, 68))
+        let screenFrame = (samplePanel.screen ?? resolvedTargetScreen())?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let safeOrigin = KeystrokeHUDPlacementMath.captionSafeOriginInAppKit(
+            normalizedX: normalizedX,
+            normalizedY: normalizedY,
+            badgeSize: newSize,
+            screenFrame: screenFrame,
+            margin: 12
+        )
+        samplePanel.setFrame(NSRect(origin: safeOrigin, size: newSize), display: true)
+        onScaleChanged?(hudScale)
     }
 
     public func dismissRepositionSample(notifyClose: Bool = true) {
         let closeCallback = onRepositionClosed
         repositionPanel?.orderOut(nil)
         repositionPanel = nil
+        repositionHostingView = nil
         onRepositionChanged = nil
+        onScaleChanged = nil
         onRepositionClosed = nil
         if notifyClose {
             closeCallback?()
@@ -180,7 +221,7 @@ public final class KeystrokeHUDOverlayController {
             return
         }
 
-        let view = KeystrokeHUDOverlayView(tokens: tokens, opacity: opacity)
+        let view = KeystrokeHUDOverlayView(tokens: tokens, opacity: opacity, scale: hudScale)
         if let panel, let hostingView {
             hostingView.rootView = view
             panel.alphaValue = 1
@@ -248,13 +289,14 @@ public final class KeystrokeHUDOverlayController {
     }
 }
 
-/// First-mouse AppKit drag handle for the 4-way Reposition symbol button on the sample HUD
-/// so clicking and holding immediately drags the `⇧ ⌘ 4` sample anywhere on screen.
+/// First-mouse AppKit drag handle for the Resize (`⤢`) and Reposition (`✥`) symbol buttons
+/// on the sample HUD so clicking and holding immediately resizes or drags on the first click.
 private struct FirstMouseHUDDragHandle: NSViewRepresentable {
+    let badge: AnyView
     let onDragDelta: (CGFloat, CGFloat) -> Void
 
     func makeNSView(context: Context) -> FirstMouseHUDDragNSView {
-        FirstMouseHUDDragNSView(onDragDelta: onDragDelta)
+        FirstMouseHUDDragNSView(badge: badge, onDragDelta: onDragDelta)
     }
 
     func updateNSView(_ nsView: FirstMouseHUDDragNSView, context: Context) {
@@ -266,10 +308,10 @@ private final class FirstMouseHUDDragNSView: NSView {
     var onDragDelta: (CGFloat, CGFloat) -> Void
     private var lastScreenPoint: NSPoint?
 
-    init(onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
+    init(badge: AnyView, onDragDelta: @escaping (CGFloat, CGFloat) -> Void) {
         self.onDragDelta = onDragDelta
         super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        let host = NSHostingView(rootView: KeystrokeHUDRepositionSymbolBadge())
+        let host = NSHostingView(rootView: badge)
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)
@@ -320,20 +362,48 @@ private struct KeystrokeHUDRepositionSymbolBadge: View {
     }
 }
 
+private struct KeystrokeHUDResizeSymbolBadge: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.black, lineWidth: 2))
+            Text("⤢")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.black)
+        }
+        .frame(width: 26, height: 26)
+        .padding(1)
+        .background(Color.clear)
+        .help("Click and hold to resize 2s Keystroke HUD")
+    }
+}
+
 private struct KeystrokeHUDRepositionSampleView: View {
     let tokens: [String]
+    let scale: Double
+    let onResizeDelta: (CGFloat, CGFloat) -> Void
     let onDragDelta: (CGFloat, CGFloat) -> Void
     let onClose: () -> Void
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            KeystrokeHUDOverlayView(tokens: tokens, opacity: 1.0)
-                .padding(.top, 18)
-                .padding(.trailing, 18)
+            KeystrokeHUDOverlayView(tokens: tokens, opacity: 1.0, scale: scale)
+                .padding(.top, 20)
+                .padding(.trailing, 20)
 
-            HStack(spacing: 6) {
-                FirstMouseHUDDragHandle(onDragDelta: onDragDelta)
-                    .frame(width: 28, height: 28)
+            HStack(spacing: 5) {
+                FirstMouseHUDDragHandle(
+                    badge: AnyView(KeystrokeHUDResizeSymbolBadge()),
+                    onDragDelta: onResizeDelta
+                )
+                .frame(width: 28, height: 28)
+
+                FirstMouseHUDDragHandle(
+                    badge: AnyView(KeystrokeHUDRepositionSymbolBadge()),
+                    onDragDelta: onDragDelta
+                )
+                .frame(width: 28, height: 28)
 
                 Button(action: onClose) {
                     ZStack {
@@ -346,7 +416,7 @@ private struct KeystrokeHUDRepositionSampleView: View {
                     .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .help("Close sample Keystroke HUD (keeps last position)")
+                .help("Close sample Keystroke HUD (keeps last size & position)")
             }
             .padding(.top, 2)
             .padding(.trailing, 2)
@@ -358,30 +428,32 @@ private struct KeystrokeHUDRepositionSampleView: View {
 private struct KeystrokeHUDOverlayView: View {
     let tokens: [String]
     let opacity: Double
+    let scale: Double
 
     var body: some View {
-        HStack(spacing: 8) {
+        let s = CGFloat(min(max(scale, 0.6), 2.5))
+        HStack(spacing: 8 * s) {
             ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
                 Text(token)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 24 * s, weight: .bold))
                     .foregroundStyle(Color.black)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frame(minWidth: 44)
+                    .padding(.horizontal, 14 * s)
+                    .padding(.vertical, 8 * s)
+                    .frame(minWidth: 44 * s)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 10 * s, style: .continuous)
                             .fill(Color.white)
                     )
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16 * s)
+        .padding(.vertical, 12 * s)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 14 * s, style: .continuous)
                 .fill(Color.black.opacity(0.94))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.white, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 14 * s, style: .continuous)
+                        .stroke(Color.white, lineWidth: max(1.5, 2 * s))
                 )
         )
         .opacity(opacity)

@@ -220,6 +220,7 @@ final class AuditRegressionTests: XCTestCase {
         settings.keystrokeHUDNormalizedX = 0.25
         settings.keystrokeHUDNormalizedY = 0.18
         settings.keystrokeHUDDisplayID = 42
+        settings.keystrokeHUDScale = 1.65
         settings.pipNormalizedX = 0.12
         settings.pipNormalizedY = 0.22
         settings.pipNormalizedWidth = 0.30
@@ -231,6 +232,7 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertEqual(decoded.keystrokeHUDNormalizedX, 0.25, accuracy: 0.0001)
         XCTAssertEqual(decoded.keystrokeHUDNormalizedY, 0.18, accuracy: 0.0001)
         XCTAssertEqual(decoded.keystrokeHUDDisplayID, 42)
+        XCTAssertEqual(decoded.keystrokeHUDScale, 1.65, accuracy: 0.0001)
         XCTAssertEqual(decoded.pipNormalizedX, 0.12, accuracy: 0.0001)
         XCTAssertEqual(decoded.pipNormalizedY, 0.22, accuracy: 0.0001)
         XCTAssertEqual(decoded.pipNormalizedWidth, 0.30, accuracy: 0.0001)

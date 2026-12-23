@@ -42,6 +42,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var keystrokeHUDOpacity: Double = 0.0
     private var keystrokeHUDNormalizedX: Double
     private var keystrokeHUDNormalizedY: Double
+    private var keystrokeHUDScale: Double
     private var pipEnabled: Bool
     private var pipNormalizedRect: NormalizedPiPRect
     private var pipIsCustomPositioned: Bool
@@ -58,6 +59,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         captureGlobalRect: CGRect,
         keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
         keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
+        keystrokeHUDScale: Double = 1.0,
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
         pipIsCustomPositioned: Bool,
@@ -72,6 +74,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.captureGlobalRect = captureGlobalRect
         self.keystrokeHUDNormalizedX = keystrokeHUDNormalizedX
         self.keystrokeHUDNormalizedY = keystrokeHUDNormalizedY
+        self.keystrokeHUDScale = keystrokeHUDScale
         self.pipSuppressed = pipSuppressed
         self.pipEnabled = pipEnabled && !pipSuppressed
         self.pipNormalizedRect = pipNormalizedRect
@@ -110,10 +113,13 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func updateKeystrokeHUDPosition(normalizedX: Double, normalizedY: Double) {
+    func updateKeystrokeHUDPosition(normalizedX: Double, normalizedY: Double, scale: Double? = nil) {
         lock.lock()
         keystrokeHUDNormalizedX = normalizedX
         keystrokeHUDNormalizedY = normalizedY
+        if let scale {
+            keystrokeHUDScale = scale
+        }
         lock.unlock()
     }
 
@@ -142,6 +148,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let hudOpacity = keystrokeHUDOpacity
         let hudNormX = keystrokeHUDNormalizedX
         let hudNormY = keystrokeHUDNormalizedY
+        let hudScale = keystrokeHUDScale
         let isPiPEnabled = pipEnabled
         let pipRect = pipNormalizedRect
         let isCustomPiP = pipIsCustomPositioned
@@ -175,6 +182,7 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             keystrokeHUDOpacity: hudOpacity,
             keystrokeHUDNormalizedX: hudNormX,
             keystrokeHUDNormalizedY: hudNormY,
+            keystrokeHUDScale: hudScale,
             pipEnabled: isPiPEnabled,
             pipNormalizedRect: pipRect,
             pipIsCustomPositioned: isCustomPiP,
@@ -469,15 +477,21 @@ public final class ScreenCaptureEngine: ObservableObject {
         }
     }
 
+    /// Optional external overlay window ID provider (e.g., macOS menu bar live timer pill)
+    /// so it is excluded from ScreenCaptureKit output in addition to `sharingType = .none`.
+    public var extraExcludedWindowIDsProvider: (() -> [CGWindowID])?
+
     public func syncKeystrokeHUDPosition(from settings: AppSettings) {
         keystrokeOverlay.setNormalizedPosition(
             x: settings.keystrokeHUDNormalizedX,
             y: settings.keystrokeHUDNormalizedY,
-            displayID: settings.keystrokeHUDDisplayID
+            displayID: settings.keystrokeHUDDisplayID,
+            scale: settings.keystrokeHUDScale
         )
         activeStateBox?.updateKeystrokeHUDPosition(
             normalizedX: settings.keystrokeHUDNormalizedX,
-            normalizedY: settings.keystrokeHUDNormalizedY
+            normalizedY: settings.keystrokeHUDNormalizedY,
+            scale: settings.keystrokeHUDScale
         )
     }
 
@@ -491,12 +505,24 @@ public final class ScreenCaptureEngine: ObservableObject {
             normalizedX: settingsStore.settings.keystrokeHUDNormalizedX,
             normalizedY: settingsStore.settings.keystrokeHUDNormalizedY,
             displayID: settingsStore.settings.keystrokeHUDDisplayID,
+            scale: settingsStore.settings.keystrokeHUDScale,
             onPositionChanged: { [weak self, weak settingsStore] normX, normY, displayID in
                 guard let self else { return }
                 settingsStore?.settings.keystrokeHUDNormalizedX = normX
                 settingsStore?.settings.keystrokeHUDNormalizedY = normY
                 settingsStore?.settings.keystrokeHUDDisplayID = displayID
                 self.activeStateBox?.updateKeystrokeHUDPosition(normalizedX: normX, normalizedY: normY)
+            },
+            onScaleChanged: { [weak self, weak settingsStore] newScale in
+                guard let self else { return }
+                settingsStore?.settings.keystrokeHUDScale = newScale
+                if let current = settingsStore?.settings {
+                    self.activeStateBox?.updateKeystrokeHUDPosition(
+                        normalizedX: current.keystrokeHUDNormalizedX,
+                        normalizedY: current.keystrokeHUDNormalizedY,
+                        scale: newScale
+                    )
+                }
             },
             onClose: { [weak self] in
                 self?.isRepositioningKeystrokeHUD = false
@@ -1092,6 +1118,7 @@ public final class ScreenCaptureEngine: ObservableObject {
                 captureGlobalRect: captureGlobalRect,
                 keystrokeHUDNormalizedX: settings.keystrokeHUDNormalizedX,
                 keystrokeHUDNormalizedY: settings.keystrokeHUDNormalizedY,
+                keystrokeHUDScale: settings.keystrokeHUDScale,
                 pipEnabled: settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
                 pipIsCustomPositioned: settings.pipIsCustomPositioned,
@@ -1369,7 +1396,7 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     private func makeDisplayFilter(for display: SCDisplay) async throws -> SCContentFilter {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let ownOverlayIDs = Set([
+        var ownOverlayIDs = Set([
             pipWindowController.windowID,
             recordingRegionBorderOverlay.windowID,
             recordingRegionBorderOverlay.stopButtonWindowID,
@@ -1377,6 +1404,9 @@ public final class ScreenCaptureEngine: ObservableObject {
             keystrokeOverlay.repositionWindowID,
             countdownOverlay.windowID
         ].compactMap { $0 })
+        if let extra = extraExcludedWindowIDsProvider?() {
+            ownOverlayIDs.formUnion(extra)
+        }
         return SCContentFilter(
             display: display,
             excludingWindows: content.windows.filter { ownOverlayIDs.contains($0.windowID) }
