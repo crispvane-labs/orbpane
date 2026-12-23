@@ -1,6 +1,55 @@
 import SwiftUI
 import OrbPaneCore
 
+/// Lightweight wrapping horizontal flow layout (macOS 14+ SwiftUI `Layout`) so button rows
+/// wrap cleanly to the next line and never clip or get cut off at window borders.
+private struct FlowWrapLayout: Layout {
+    var spacing: CGFloat = 8
+    var rowSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentY += rowHeight + rowSpacing
+                currentX = 0
+                rowHeight = 0
+            }
+            currentX += size.width + spacing
+            totalWidth = max(totalWidth, currentX - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: min(maxWidth, totalWidth), height: currentY + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentY += rowHeight + rowSpacing
+                currentX = bounds.minX
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                proposal: ProposedViewSize(size)
+            )
+            currentX += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 public struct MainRecorderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var settingsStore: AppSettingsStore
@@ -31,23 +80,33 @@ public struct MainRecorderView: View {
         let palette = MonochromePalette.forColorScheme(colorScheme)
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 12) {
                 headerSection(palette: palette)
-                canvasModeSection(palette: palette)
-                captureModeSection(palette: palette)
-                pipBubbleSection(palette: palette)
-                audioAndOverlaySection(palette: palette)
-                resolutionSection(palette: palette)
-                virtualPointerSection(palette: palette)
-                keystrokeHUDSection(palette: palette)
-                recordingControlsSection(palette: palette)
+
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        canvasModeSection(palette: palette)
+                        captureModeSection(palette: palette)
+                        pipBubbleSection(palette: palette)
+                        audioAndOverlaySection(palette: palette)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        resolutionSection(palette: palette)
+                        virtualPointerSection(palette: palette)
+                        keystrokeHUDSection(palette: palette)
+                        recordingControlsSection(palette: palette)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
-            .padding(24)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(palette.windowBackground)
         .foregroundStyle(palette.primaryText)
-        .frame(minWidth: 780, minHeight: 620)
+        .frame(minWidth: 1080, minHeight: 680)
         .task {
             await captureEngine.refreshSources()
             await captureEngine.syncPiPVisibility(settingsStore: settingsStore)
@@ -252,8 +311,8 @@ public struct MainRecorderView: View {
 
     private func resolutionSection(palette: MonochromePalette) -> some View {
         sectionBox(title: "YouTube Export Preset (MP4 Fast-Start Default)", palette: palette) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                     ForEach(YouTubeResolution.allCases) { res in
                         MonochromeButton(
                             res.displayTitle,
@@ -263,7 +322,7 @@ public struct MainRecorderView: View {
                         }
                     }
                 }
-                HStack(spacing: 10) {
+                FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                     ForEach(YouTubeVideoCodec.allCases) { codec in
                         MonochromeButton(
                             codec.displayTitle,
@@ -358,7 +417,7 @@ public struct MainRecorderView: View {
                     Text("Virtual Pointer Fill Colour")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.primaryText)
-                    HStack(spacing: 8) {
+                    FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                         ForEach(ColorPresets.virtualPointer) { preset in
                             MonochromeButton(
                                 preset.name,
@@ -376,7 +435,7 @@ public struct MainRecorderView: View {
                     Text("Virtual Pointer Outline Colour")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.primaryText)
-                    HStack(spacing: 8) {
+                    FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                         ForEach(ColorPresets.virtualPointerOutline) { preset in
                             MonochromeButton(
                                 preset.name,
@@ -394,7 +453,7 @@ public struct MainRecorderView: View {
                     Text("Virtual Pointer Click Ring Colour")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.primaryText)
-                    HStack(spacing: 8) {
+                    FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                         ForEach(ColorPresets.virtualPointer) { preset in
                             MonochromeButton(
                                 preset.name,
@@ -412,8 +471,8 @@ public struct MainRecorderView: View {
 
     private func keystrokeHUDSection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Keyboard Shortcut HUD (Contrasting Pop-Up — Auto-Fades After 2 Seconds)", palette: palette) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                     MonochromeButton(
                         settingsStore.settings.keystrokeHUDEnabled ? "2s Keystroke HUD On" : "2s Keystroke HUD Off",
                         isActive: settingsStore.settings.keystrokeHUDEnabled
@@ -488,7 +547,7 @@ public struct MainRecorderView: View {
                     }
                 }
 
-                HStack(spacing: 10) {
+                FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                     ForEach(PiPBackgroundMode.allCases) { bgMode in
                         MonochromeButton(
                             bgMode.displayTitle,
@@ -501,7 +560,7 @@ public struct MainRecorderView: View {
                 }
 
                 if settingsStore.settings.pipBackgroundMode == .solidColor {
-                    HStack(spacing: 8) {
+                    FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                         ForEach(PiPSolidColorPresets.all) { preset in
                             MonochromeButton(
                                 preset.name,
@@ -529,8 +588,8 @@ public struct MainRecorderView: View {
 
     private func audioAndOverlaySection(palette: MonochromePalette) -> some View {
         sectionBox(title: "Audio & Overlays", palette: palette) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                FlowWrapLayout(spacing: 8, rowSpacing: 8) {
                     MonochromeButton(
                         "System Audio",
                         isActive: settingsStore.settings.recordSystemAudio
@@ -640,13 +699,14 @@ public struct MainRecorderView: View {
         palette: MonochromePalette,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundStyle(palette.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
             content()
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.windowBackground)
         .overlay(

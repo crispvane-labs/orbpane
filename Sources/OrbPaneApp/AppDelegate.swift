@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import OrbPaneCore
 
@@ -12,6 +13,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var aboutWindow: NSWindow?
     private var helpWindows: [HelpTopic: NSWindow] = [:]
     private var appearanceMenuItems: [AppearanceMode: NSMenuItem] = [:]
+    private var statusItem: NSStatusItem?
+    private var statusCancellables = Set<AnyCancellable>()
     private var localShortcutMonitor: Any?
     private var globalShortcutMonitor: Any?
 
@@ -20,9 +23,126 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         captureEngine.settingsStore = settingsStore
         applyAppearance(settingsStore.settings.appearanceMode)
         buildAlphabetizedMenuBar()
+        setupMenuBarStatusWidget()
         installShortcutDispatchMonitors()
         showMainWindow()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - macOS Menu Bar Status Widget (Displays Live Recording Duration)
+
+    private func setupMenuBarStatusWidget() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = item
+        updateMenuBarStatusWidget()
+
+        Publishers.CombineLatest3(
+            captureEngine.$isRecording,
+            captureEngine.$elapsedSeconds,
+            captureEngine.$countdownSecondsRemaining
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _, _, _ in
+            self?.updateMenuBarStatusWidget()
+        }
+        .store(in: &statusCancellables)
+    }
+
+    private func updateMenuBarStatusWidget() {
+        guard let item = statusItem, let button = item.button else { return }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+
+        if let remaining = captureEngine.countdownSecondsRemaining {
+            let img = NSImage(systemSymbolName: "timer", accessibilityDescription: "OrbPane Countdown")
+            img?.isTemplate = true
+            button.image = img
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(
+                string: " \(remaining)s",
+                attributes: [.font: font]
+            )
+            button.toolTip = "OrbPane — Recording starts in \(remaining)s"
+        } else if captureEngine.isRecording {
+            let duration = captureEngine.formattedElapsedTime
+            if let base = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "OrbPane Recording") {
+                let colored = base.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? base
+                colored.isTemplate = false
+                button.image = colored
+            }
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(
+                string: " \(duration)",
+                attributes: [.font: font]
+            )
+            button.toolTip = "OrbPane — Recording (\(duration))"
+        } else {
+            let img = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "OrbPane")
+            img?.isTemplate = true
+            button.image = img
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.attributedTitle = NSAttributedString(string: "")
+            button.toolTip = "OrbPane — Ready to Record"
+        }
+
+        let menu = NSMenu(title: "OrbPane")
+        if let remaining = captureEngine.countdownSecondsRemaining {
+            let header = NSMenuItem(title: "Starting in \(remaining)s…", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            let cancelItem = NSMenuItem(title: "Cancel Timer", action: #selector(menuBarCancelTimer), keyEquivalent: "")
+            cancelItem.target = self
+            menu.addItem(cancelItem)
+        } else if captureEngine.isRecording {
+            let duration = captureEngine.formattedElapsedTime
+            let header = NSMenuItem(title: "Recording — \(duration)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            let stopItem = NSMenuItem(title: "Stop Recording (\(duration))", action: #selector(menuBarStopRecording), keyEquivalent: "")
+            stopItem.target = self
+            menu.addItem(stopItem)
+        } else {
+            let startItem = NSMenuItem(title: "Start Recording", action: #selector(menuBarStartRecording), keyEquivalent: "")
+            startItem.target = self
+            menu.addItem(startItem)
+        }
+
+        menu.addItem(.separator())
+
+        let openMain = NSMenuItem(title: "Open OrbPane", action: #selector(showMainWindow), keyEquivalent: "")
+        openMain.target = self
+        menu.addItem(openMain)
+
+        let openCanvas = NSMenuItem(title: "Open Studio Canvas", action: #selector(showStudioCanvasWindow), keyEquivalent: "")
+        openCanvas.target = self
+        menu.addItem(openCanvas)
+
+        let openSettings = NSMenuItem(title: "Settings…", action: #selector(showSettingsWindow), keyEquivalent: "")
+        openSettings.target = self
+        menu.addItem(openSettings)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit OrbPane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+
+        item.menu = menu
+    }
+
+    @objc private func menuBarStartRecording() {
+        Task { @MainActor in
+            await captureEngine.startRecording(settings: settingsStore.settings)
+        }
+    }
+
+    @objc private func menuBarStopRecording() {
+        Task { @MainActor in
+            await captureEngine.stopRecording()
+        }
+    }
+
+    @objc private func menuBarCancelTimer() {
+        captureEngine.cancelCountdown()
     }
 
     private func installShortcutDispatchMonitors() {
@@ -132,6 +252,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(global)
             globalShortcutMonitor = nil
         }
+        statusCancellables.removeAll()
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
         captureEngine.hidePiPBubble()
     }
 
@@ -152,15 +277,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onAppearanceChanged: { [weak self] mode in self?.applyAppearance(mode) }
         )
 
+        let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetWidth = min(1420, max(1080, visibleFrame.width - 32))
+        let targetHeight = min(860, max(680, visibleFrame.height - 32))
+        let originX = visibleFrame.origin.x + max(0, (visibleFrame.width - targetWidth) / 2.0)
+        let originY = visibleFrame.origin.y + max(0, (visibleFrame.height - targetHeight) / 2.0)
+
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
+            contentRect: NSRect(x: originX, y: originY, width: targetWidth, height: targetHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "OrbPane"
         window.isReleasedWhenClosed = false
-        window.center()
         window.contentView = NSHostingView(rootView: contentView)
         window.makeKeyAndOrderFront(nil)
         self.mainWindow = window
