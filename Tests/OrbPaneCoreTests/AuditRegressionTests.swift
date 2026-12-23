@@ -227,6 +227,11 @@ final class AuditRegressionTests: XCTestCase {
         settings.pipNormalizedHeight = 0.30
         settings.pipIsCustomPositioned = true
         settings.pipDisplayID = 77
+        settings.menuBarWidgetNormalizedX = 0.82
+        settings.menuBarWidgetNormalizedY = 0.96
+        settings.menuBarWidgetDisplayID = 99
+        settings.menuBarWidgetWidth = 260
+        settings.menuBarWidgetHeight = 36
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
         XCTAssertEqual(decoded.keystrokeHUDNormalizedX, 0.25, accuracy: 0.0001)
@@ -239,5 +244,10 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertEqual(decoded.pipNormalizedHeight, 0.30, accuracy: 0.0001)
         XCTAssertTrue(decoded.pipIsCustomPositioned)
         XCTAssertEqual(decoded.pipDisplayID, 77)
+        XCTAssertEqual(decoded.menuBarWidgetNormalizedX ?? -1, 0.82, accuracy: 0.0001)
+        XCTAssertEqual(decoded.menuBarWidgetNormalizedY ?? -1, 0.96, accuracy: 0.0001)
+        XCTAssertEqual(decoded.menuBarWidgetDisplayID, 99)
+        XCTAssertEqual(decoded.menuBarWidgetWidth, 260, accuracy: 0.01)
+        XCTAssertEqual(decoded.menuBarWidgetHeight, 36, accuracy: 0.01)
     }
 }

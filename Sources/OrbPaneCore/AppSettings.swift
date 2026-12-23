@@ -208,6 +208,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var pipIsCustomPositioned: Bool
     public var pipDisplayID: UInt32?
 
+    public var menuBarWidgetNormalizedX: Double?
+    public var menuBarWidgetNormalizedY: Double?
+    public var menuBarWidgetDisplayID: UInt32?
+    public var menuBarWidgetWidth: Double
+    public var menuBarWidgetHeight: Double
+
     public var canvasMode: CanvasMode
     public var textFontFamily: String
     public var textFontColorHex: String
@@ -252,6 +258,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         pipNormalizedHeight: Double = 0.24,
         pipIsCustomPositioned: Bool = false,
         pipDisplayID: UInt32? = nil,
+        menuBarWidgetNormalizedX: Double? = nil,
+        menuBarWidgetNormalizedY: Double? = nil,
+        menuBarWidgetDisplayID: UInt32? = nil,
+        menuBarWidgetWidth: Double = 216.0,
+        menuBarWidgetHeight: Double = 28.0,
         canvasMode: CanvasMode = .screenCapture,
         textFontFamily: String = "System Sans",
         textFontColorHex: String = NoteFontColorPresets.autoContrastToken,
@@ -294,6 +305,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pipNormalizedHeight = min(max(pipNormalizedHeight, 0.08), 0.6)
         self.pipIsCustomPositioned = pipIsCustomPositioned
         self.pipDisplayID = pipDisplayID
+        self.menuBarWidgetNormalizedX = menuBarWidgetNormalizedX.map { min(max($0, 0.0), 1.0) }
+        self.menuBarWidgetNormalizedY = menuBarWidgetNormalizedY.map { min(max($0, 0.0), 1.0) }
+        self.menuBarWidgetDisplayID = menuBarWidgetDisplayID
+        self.menuBarWidgetWidth = min(max(menuBarWidgetWidth, 150.0), 520.0)
+        self.menuBarWidgetHeight = min(max(menuBarWidgetHeight, 24.0), 96.0)
         self.canvasMode = canvasMode
         self.textFontFamily = textFontFamily
         self.textFontColorHex = textFontColorHex
@@ -350,6 +366,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
             pipNormalizedHeight: value(.pipNormalizedHeight, d.pipNormalizedHeight),
             pipIsCustomPositioned: value(.pipIsCustomPositioned, d.pipIsCustomPositioned),
             pipDisplayID: value(.pipDisplayID, d.pipDisplayID),
+            menuBarWidgetNormalizedX: value(.menuBarWidgetNormalizedX, d.menuBarWidgetNormalizedX),
+            menuBarWidgetNormalizedY: value(.menuBarWidgetNormalizedY, d.menuBarWidgetNormalizedY),
+            menuBarWidgetDisplayID: value(.menuBarWidgetDisplayID, d.menuBarWidgetDisplayID),
+            menuBarWidgetWidth: value(.menuBarWidgetWidth, d.menuBarWidgetWidth),
+            menuBarWidgetHeight: value(.menuBarWidgetHeight, d.menuBarWidgetHeight),
             canvasMode: value(.canvasMode, d.canvasMode),
             textFontFamily: value(.textFontFamily, d.textFontFamily),
             textFontColorHex: value(.textFontColorHex, d.textFontColorHex),

@@ -16,8 +16,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var statusMenuHeaderItem: NSMenuItem?
     private var statusMenuPrimaryActionItem: NSMenuItem?
-    private var menuBarTimerPillPanel: NSPanel?
-    private var menuBarTimerPillHost: NSHostingView<MenuBarLiveTimerPillView>?
+    private let floatingRecorderWidget = MenuBarFloatingRecorderWidgetController()
     private var statusCancellables = Set<AnyCancellable>()
     private var localShortcutMonitor: Any?
     private var globalShortcutMonitor: Any?
@@ -71,8 +70,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusMenuPrimaryActionItem = primaryAction
 
         captureEngine.extraExcludedWindowIDsProvider = { [weak self] in
-            guard let num = self?.menuBarTimerPillPanel?.windowNumber, num > 0 else { return [] }
-            return [CGWindowID(num)]
+            guard let id = self?.floatingRecorderWidget.windowID else { return [] }
+            return [id]
         }
 
         updateMenuBarStatusWidget()
@@ -133,78 +132,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Always-on, uncaptured (`sharingType = .none`) macOS menu bar widget positioned cleanly in the
-    /// top menu bar strip (clear of the MacBook Pro notch) displaying the live dynamic moving timer on
-    /// the left and the single Start Recording / Stop Recording button immediately to its right.
+    /// Always-on, uncaptured (`sharingType = .none`) floating recorder widget hovering above macOS
+    /// menu bars and windows — draggable anywhere across all displays and resizable via all 4 borders
+    /// & 4 corners with a double-headed red arrow cursor.
     private func showMenuBarAlwaysOnWidget(
         timerLabel: String,
         actionLabel: String,
         state: MenuBarWidgetRecordingState
     ) {
-        let view = MenuBarLiveTimerPillView(
+        floatingRecorderWidget.showOrUpdate(
             timerLabel: timerLabel,
             actionLabel: actionLabel,
             state: state,
+            settingsStore: settingsStore,
             onAction: { [weak self] in
                 self?.menuBarPrimaryAction()
             }
         )
-        let host: NSHostingView<MenuBarLiveTimerPillView>
-        if let existingHost = menuBarTimerPillHost {
-            existingHost.rootView = view
-            host = existingHost
-        } else {
-            host = NSHostingView(rootView: view)
-        }
-        let fitting = host.fittingSize
-        let size = NSSize(width: max(188, ceil(fitting.width)), height: 24)
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let origin = Self.menuBarPillOrigin(for: size, on: screen)
-
-        if let existing = menuBarTimerPillPanel {
-            existing.setFrame(NSRect(origin: origin, size: size), display: true)
-            if !existing.isVisible {
-                existing.orderFrontRegardless()
-            }
-            return
-        }
-
-        let panel = NSPanel(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.sharingType = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = host
-        panel.orderFrontRegardless()
-        self.menuBarTimerPillHost = host
-        self.menuBarTimerPillPanel = panel
     }
 
     private func hideMenuBarLiveTimerPill() {
-        menuBarTimerPillPanel?.orderOut(nil)
-        menuBarTimerPillPanel = nil
-        menuBarTimerPillHost = nil
-    }
-
-    private static func menuBarPillOrigin(for size: NSSize, on screen: NSScreen?) -> CGPoint {
-        guard let screen else { return CGPoint(x: 240, y: 874) }
-        let menuBarHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
-        let y = screen.frame.maxY - menuBarHeight + max(0, (menuBarHeight - size.height) / 2.0)
-        // On notched MacBook Pros, place cleanly inside the right edge of auxiliaryTopLeftArea
-        // (immediately left of the camera notch, completely unobstructed by right-side icons).
-        if let leftSafe = screen.auxiliaryTopLeftArea, leftSafe.width > size.width + 60 {
-            let x = leftSafe.maxX - size.width - 8
-            return CGPoint(x: x, y: y)
-        }
-        // On non-notched displays, center cleanly in the top menu bar strip.
-        return CGPoint(x: screen.frame.midX - size.width / 2.0, y: y)
+        floatingRecorderWidget.hide()
     }
 
     @objc private func menuBarPrimaryAction() {
@@ -635,60 +583,5 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = mainMenu
         refreshAppearanceMenuTitles(activeMode: settingsStore.settings.appearanceMode)
-    }
-}
-
-private enum MenuBarWidgetRecordingState {
-    case idle
-    case countdown
-    case recording
-}
-
-private struct MenuBarLiveTimerPillView: View {
-    let timerLabel: String
-    let actionLabel: String
-    let state: MenuBarWidgetRecordingState
-    let onAction: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(state == .recording ? Color.red : Color.white)
-                    .frame(width: 7, height: 7)
-                Text(timerLabel)
-                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                    .foregroundStyle(Color.white)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.leading, 8)
-
-            Button(action: onAction) {
-                Text(actionLabel)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.black)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white)
-                    )
-            }
-            .buttonStyle(.plain)
-            .padding(.trailing, 3)
-            .padding(.vertical, 2)
-        }
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.94))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(Color.white.opacity(0.85), lineWidth: 1)
-                )
-        )
-        .help("OrbPane Menu Bar Widget — \(actionLabel)")
     }
 }
