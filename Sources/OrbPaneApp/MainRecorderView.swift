@@ -51,6 +51,7 @@ public struct MainRecorderView: View {
         .task {
             await captureEngine.refreshSources()
             await captureEngine.syncPiPVisibility(settingsStore: settingsStore)
+            captureEngine.syncKeystrokeHUDPosition(from: settingsStore.settings)
         }
     }
 
@@ -425,10 +426,18 @@ public struct MainRecorderView: View {
                     }
 
                     MonochromeButton("Test Shortcut Pop-Up (⌘ ⇧ 4)", isActive: false) {
+                        captureEngine.syncKeystrokeHUDPosition(from: settingsStore.settings)
                         captureEngine.triggerTestKeystrokeBadge(
                             tokens: ["⌘", "⇧", "4"],
                             fadeSeconds: settingsStore.settings.keystrokeHUDFadeSeconds
                         )
+                    }
+
+                    MonochromeButton(
+                        "Reposition 2s Keystroke HUD",
+                        isActive: captureEngine.isRepositioningKeystrokeHUD
+                    ) {
+                        captureEngine.toggleRepositionKeystrokeHUD(settingsStore: settingsStore)
                     }
 
                     if !captureEngine.hasGlobalKeystrokeAccess {

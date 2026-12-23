@@ -40,6 +40,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
     private var clickRingEvents: [(globalLocation: CGPoint, startTime: TimeInterval)] = []
     private var keystrokeHUDTokens: [String] = []
     private var keystrokeHUDOpacity: Double = 0.0
+    private var keystrokeHUDNormalizedX: Double
+    private var keystrokeHUDNormalizedY: Double
     private var pipEnabled: Bool
     private var pipNormalizedRect: NormalizedPiPRect
     private var pipIsCustomPositioned: Bool
@@ -54,6 +56,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         virtualPointerOutlineColorHex: String,
         virtualPointerClickRingColorHex: String,
         captureGlobalRect: CGRect,
+        keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
+        keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
         pipEnabled: Bool,
         pipNormalizedRect: NormalizedPiPRect,
         pipIsCustomPositioned: Bool,
@@ -66,6 +70,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         self.virtualPointerOutlineColorHex = virtualPointerOutlineColorHex
         self.virtualPointerClickRingColorHex = virtualPointerClickRingColorHex
         self.captureGlobalRect = captureGlobalRect
+        self.keystrokeHUDNormalizedX = keystrokeHUDNormalizedX
+        self.keystrokeHUDNormalizedY = keystrokeHUDNormalizedY
         self.pipSuppressed = pipSuppressed
         self.pipEnabled = pipEnabled && !pipSuppressed
         self.pipNormalizedRect = pipNormalizedRect
@@ -104,6 +110,13 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    func updateKeystrokeHUDPosition(normalizedX: Double, normalizedY: Double) {
+        lock.lock()
+        keystrokeHUDNormalizedX = normalizedX
+        keystrokeHUDNormalizedY = normalizedY
+        lock.unlock()
+    }
+
     func updatePiP(enabled: Bool, normalizedRect: NormalizedPiPRect, isCustomPositioned: Bool) {
         lock.lock()
         pipEnabled = enabled && !pipSuppressed
@@ -127,6 +140,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
         let rawRings = clickRingEvents
         let hudTokens = keystrokeHUDTokens
         let hudOpacity = keystrokeHUDOpacity
+        let hudNormX = keystrokeHUDNormalizedX
+        let hudNormY = keystrokeHUDNormalizedY
         let isPiPEnabled = pipEnabled
         let pipRect = pipNormalizedRect
         let isCustomPiP = pipIsCustomPositioned
@@ -158,6 +173,8 @@ private final class LiveCompositorStateBox: @unchecked Sendable {
             activeClickRings: activeRings,
             keystrokeHUDTokens: hudTokens,
             keystrokeHUDOpacity: hudOpacity,
+            keystrokeHUDNormalizedX: hudNormX,
+            keystrokeHUDNormalizedY: hudNormY,
             pipEnabled: isPiPEnabled,
             pipNormalizedRect: pipRect,
             pipIsCustomPositioned: isCustomPiP,
@@ -377,6 +394,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public private(set) var captionStatusMessage: String?
     @Published public private(set) var outputFolderURL: URL?
     @Published public private(set) var hasGlobalKeystrokeAccess: Bool = false
+    @Published public private(set) var isRepositioningKeystrokeHUD: Bool = false
     @Published public private(set) var isPiPBubbleVisible: Bool = false
     public var isStudioCanvasOpen: Bool = false
     /// The app's live settings. Consent and caption keys are read from here when they are needed, never
@@ -449,6 +467,43 @@ public final class ScreenCaptureEngine: ObservableObject {
             keystrokeOverlay.hide()
             activeStateBox?.updateKeystrokeHUD(tokens: [], opacity: 0.0)
         }
+    }
+
+    public func syncKeystrokeHUDPosition(from settings: AppSettings) {
+        keystrokeOverlay.setNormalizedPosition(
+            x: settings.keystrokeHUDNormalizedX,
+            y: settings.keystrokeHUDNormalizedY
+        )
+        activeStateBox?.updateKeystrokeHUDPosition(
+            normalizedX: settings.keystrokeHUDNormalizedX,
+            normalizedY: settings.keystrokeHUDNormalizedY
+        )
+    }
+
+    public func toggleRepositionKeystrokeHUD(settingsStore: AppSettingsStore) {
+        if keystrokeOverlay.isRepositionSampleVisible {
+            dismissRepositionKeystrokeHUD()
+            return
+        }
+        isRepositioningKeystrokeHUD = true
+        keystrokeOverlay.showRepositionSample(
+            normalizedX: settingsStore.settings.keystrokeHUDNormalizedX,
+            normalizedY: settingsStore.settings.keystrokeHUDNormalizedY,
+            onPositionChanged: { [weak self, weak settingsStore] normX, normY in
+                guard let self else { return }
+                settingsStore?.settings.keystrokeHUDNormalizedX = normX
+                settingsStore?.settings.keystrokeHUDNormalizedY = normY
+                self.activeStateBox?.updateKeystrokeHUDPosition(normalizedX: normX, normalizedY: normY)
+            },
+            onClose: { [weak self] in
+                self?.isRepositioningKeystrokeHUD = false
+            }
+        )
+    }
+
+    public func dismissRepositionKeystrokeHUD() {
+        keystrokeOverlay.dismissRepositionSample(notifyClose: false)
+        isRepositioningKeystrokeHUD = false
     }
 
     public func triggerTestKeystrokeBadge(tokens: [String] = ["⌘", "⇧", "4"], fadeSeconds: Double = 2.0) {
@@ -802,6 +857,9 @@ public final class ScreenCaptureEngine: ObservableObject {
         let filename = YouTubeExportConfiguration.defaultFilename(resolution: settings.youtubeResolution)
         let outputURL = destinationFolder.appendingPathComponent(filename)
 
+        dismissRepositionKeystrokeHUD()
+        syncKeystrokeHUDPosition(from: settings)
+
         if countdownDelay > 0 {
             self.countdownSecondsRemaining = countdownDelay
             self.statusMessage = "Starting recording in \(countdownDelay)s…"
@@ -1015,6 +1073,8 @@ public final class ScreenCaptureEngine: ObservableObject {
                 virtualPointerOutlineColorHex: settings.virtualPointerOutlineColorHex,
                 virtualPointerClickRingColorHex: settings.virtualPointerClickRingColorHex,
                 captureGlobalRect: captureGlobalRect,
+                keystrokeHUDNormalizedX: settings.keystrokeHUDNormalizedX,
+                keystrokeHUDNormalizedY: settings.keystrokeHUDNormalizedY,
                 pipEnabled: settings.pipEnabled,
                 pipNormalizedRect: initialPiPNorm,
                 pipIsCustomPositioned: settings.pipIsCustomPositioned,
@@ -1093,7 +1153,10 @@ public final class ScreenCaptureEngine: ObservableObject {
             // Start SCStream + microphone capture immediately so hardware warms up during the countdown!
             try await stream.startCapture()
 
-            if countdownDelay > 0 {
+            dismissRepositionKeystrokeHUD()
+        syncKeystrokeHUDPosition(from: settings)
+
+        if countdownDelay > 0 {
                 for remaining in stride(from: countdownDelay, through: 1, by: -1) {
                     if Task.isCancelled || startupInterruption != nil {
                         self.countdownOverlay.hide()
@@ -1294,6 +1357,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             recordingRegionBorderOverlay.windowID,
             recordingRegionBorderOverlay.stopButtonWindowID,
             keystrokeOverlay.windowID,
+            keystrokeOverlay.repositionWindowID,
             countdownOverlay.windowID
         ].compactMap { $0 })
         return SCContentFilter(

@@ -192,6 +192,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public var keystrokeHUDEnabled: Bool
     public var keystrokeHUDFadeSeconds: Double
+    public var keystrokeHUDNormalizedX: Double
+    public var keystrokeHUDNormalizedY: Double
 
     public var pipEnabled: Bool
     public var pipShape: PiPShape
@@ -233,6 +235,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         maxRecordingDurationMinutes: Int = 0,
         keystrokeHUDEnabled: Bool = true,
         keystrokeHUDFadeSeconds: Double = 2.0,
+        keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
+        keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
         pipEnabled: Bool = true,
         pipShape: PiPShape = .circle,
         pipBackgroundMode: PiPBackgroundMode = .transparentPersonOnly,
@@ -270,6 +274,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.maxRecordingDurationMinutes = max(0, min(maxRecordingDurationMinutes, 1_440))
         self.keystrokeHUDEnabled = keystrokeHUDEnabled
         self.keystrokeHUDFadeSeconds = max(keystrokeHUDFadeSeconds, 0.5)
+        self.keystrokeHUDNormalizedX = min(max(keystrokeHUDNormalizedX, 0.0), 1.0)
+        self.keystrokeHUDNormalizedY = min(max(keystrokeHUDNormalizedY, 0.0), 1.0)
         self.pipEnabled = pipEnabled
         self.pipShape = pipShape
         self.pipBackgroundMode = pipBackgroundMode
@@ -321,6 +327,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             maxRecordingDurationMinutes: value(.maxRecordingDurationMinutes, d.maxRecordingDurationMinutes),
             keystrokeHUDEnabled: value(.keystrokeHUDEnabled, d.keystrokeHUDEnabled),
             keystrokeHUDFadeSeconds: value(.keystrokeHUDFadeSeconds, d.keystrokeHUDFadeSeconds),
+            keystrokeHUDNormalizedX: value(.keystrokeHUDNormalizedX, d.keystrokeHUDNormalizedX),
+            keystrokeHUDNormalizedY: value(.keystrokeHUDNormalizedY, d.keystrokeHUDNormalizedY),
             pipEnabled: value(.pipEnabled, d.pipEnabled),
             pipShape: value(.pipShape, d.pipShape),
             pipBackgroundMode: value(.pipBackgroundMode, d.pipBackgroundMode),

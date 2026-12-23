@@ -20,6 +20,8 @@ public struct CompositorFrameState: Sendable {
     public let activeClickRings: [ActiveClickRing]
     public let keystrokeHUDTokens: [String]
     public let keystrokeHUDOpacity: Double
+    public let keystrokeHUDNormalizedX: Double
+    public let keystrokeHUDNormalizedY: Double
     public let pipEnabled: Bool
     public let pipNormalizedRect: NormalizedPiPRect
     public let pipIsCustomPositioned: Bool
@@ -36,6 +38,8 @@ public struct CompositorFrameState: Sendable {
         activeClickRings: [ActiveClickRing] = [],
         keystrokeHUDTokens: [String] = [],
         keystrokeHUDOpacity: Double = 0.0,
+        keystrokeHUDNormalizedX: Double = KeystrokeHUDPlacementMath.defaultNormalizedX,
+        keystrokeHUDNormalizedY: Double = KeystrokeHUDPlacementMath.defaultNormalizedY,
         pipEnabled: Bool = false,
         pipNormalizedRect: NormalizedPiPRect = NormalizedPiPRect(x: 0.78, y: 0.72, width: 0.18, height: 0.24),
         pipIsCustomPositioned: Bool = false,
@@ -51,6 +55,8 @@ public struct CompositorFrameState: Sendable {
         self.activeClickRings = activeClickRings
         self.keystrokeHUDTokens = keystrokeHUDTokens
         self.keystrokeHUDOpacity = keystrokeHUDOpacity
+        self.keystrokeHUDNormalizedX = keystrokeHUDNormalizedX
+        self.keystrokeHUDNormalizedY = keystrokeHUDNormalizedY
         self.pipEnabled = pipEnabled
         self.pipNormalizedRect = pipNormalizedRect
         self.pipIsCustomPositioned = pipIsCustomPositioned
@@ -191,9 +197,14 @@ public final class FrameCompositor: @unchecked Sendable {
                 opacity: state.keystrokeHUDOpacity
             ) {
                 let badgeSize = badge.extent.size
-                let originX = (targetSize.width - badgeSize.width) / 2.0
-                let originY = 48.0 * hudScale
-                let positioned = badge.transformed(by: CGAffineTransform(translationX: originX, y: originY))
+                let origin = KeystrokeHUDPlacementMath.captionSafeOriginInCoreImage(
+                    normalizedX: state.keystrokeHUDNormalizedX,
+                    normalizedY: state.keystrokeHUDNormalizedY,
+                    badgeSize: badgeSize,
+                    canvasSize: targetSize,
+                    margin: 16.0 * hudScale
+                )
+                let positioned = badge.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
                 composed = positioned.composited(over: composed).cropped(to: targetBounds)
             }
         }

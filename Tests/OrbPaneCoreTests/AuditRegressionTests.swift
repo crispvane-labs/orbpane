@@ -189,4 +189,39 @@ final class AuditRegressionTests: XCTestCase {
         let url = YouTubeSearchURLBuilder.url(forQuery: "R&B sp=x #1 C++")
         XCTAssertEqual(url?.absoluteString, "https://www.youtube.com/results?search_query=R%26B%20sp%3Dx%20%231%20C%2B%2B")
     }
+
+    // MARK: Keystroke HUD caption non-overlap & persistence
+
+    func testKeystrokeHUDNeverOverlapsCaptionBoxBand() {
+        let canvases = [
+            CGSize(width: 3840, height: 2160),
+            CGSize(width: 1920, height: 1080),
+            CGSize(width: 1280, height: 720)
+        ]
+        for canvas in canvases {
+            let badge = CGSize(width: 240, height: 80)
+            let captionBand = KeystrokeHUDPlacementMath.captionReservedBandInCoreImage(canvasSize: canvas)
+            // Even if normalizedY requests bottom-most 0.99, HUD must stay strictly above caption band
+            let bottomOrigin = KeystrokeHUDPlacementMath.captionSafeOriginInCoreImage(
+                normalizedX: 0.5,
+                normalizedY: 0.99,
+                badgeSize: badge,
+                canvasSize: canvas,
+                margin: 16
+            )
+            let hudRect = CGRect(origin: bottomOrigin, size: badge)
+            XCTAssertFalse(hudRect.intersects(captionBand), "Keystroke HUD must never overlap caption box band")
+            XCTAssertGreaterThanOrEqual(hudRect.minY, captionBand.maxY)
+        }
+    }
+
+    func testKeystrokeHUDNormalizedPositionPersistsInSettings() throws {
+        var settings = AppSettings()
+        settings.keystrokeHUDNormalizedX = 0.25
+        settings.keystrokeHUDNormalizedY = 0.18
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertEqual(decoded.keystrokeHUDNormalizedX, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(decoded.keystrokeHUDNormalizedY, 0.18, accuracy: 0.0001)
+    }
 }

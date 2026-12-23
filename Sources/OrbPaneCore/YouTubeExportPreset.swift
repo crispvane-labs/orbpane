@@ -313,3 +313,82 @@ public enum MultiDisplayRegionMath {
         return slices
     }
 }
+
+/// Pure-Swift geometry helper for positioning the 2-second Keyboard Shortcut HUD across every
+/// recording mode (Custom Region, App Window, Full Screen, Text Mode, Slides, multi-display)
+/// while guaranteeing the Keyboard Shortcut HUD GUI NEVER overlaps the bottom caption box GUI.
+public enum KeystrokeHUDPlacementMath {
+    /// Default horizontal center (50% across frame).
+    public static let defaultNormalizedX: Double = 0.50
+    /// Default vertical center in top-left normalized coordinates (72% from top = 28% above bottom,
+    /// cleanly above the bottom 22% caption box safe band).
+    public static let defaultNormalizedY: Double = 0.72
+    /// Bottom fraction of any video/screen frame reserved exclusively for captions / subtitle boxes.
+    public static let captionReservedBottomFraction: CGFloat = 0.22
+
+    /// Reserved bottom caption band in CoreImage (bottom-left origin) coordinates.
+    public static func captionReservedBandInCoreImage(canvasSize: CGSize) -> CGRect {
+        let bandHeight = max(0, canvasSize.height * captionReservedBottomFraction)
+        return CGRect(x: 0, y: 0, width: canvasSize.width, height: bandHeight)
+    }
+
+    /// Computes a bottom-left CoreImage origin for `badgeSize` inside `canvasSize` from top-left
+    /// normalized center `(normalizedX, normalizedY)`, strictly clamped inside `canvasSize` and
+    /// guaranteed never to intersect the reserved bottom caption band.
+    public static func captionSafeOriginInCoreImage(
+        normalizedX: Double,
+        normalizedY: Double,
+        badgeSize: CGSize,
+        canvasSize: CGSize,
+        margin: CGFloat = 16
+    ) -> CGPoint {
+        let safeMargin = max(0, margin)
+        let minX = safeMargin
+        let maxX = max(minX, canvasSize.width - badgeSize.width - safeMargin)
+        let desiredCenterX = CGFloat(min(max(normalizedX, 0.0), 1.0)) * canvasSize.width
+        let x = min(max(minX, desiredCenterX - badgeSize.width / 2.0), maxX)
+
+        // CoreImage Y=0 is bottom; top-left normalizedY=0 maps to top (canvasSize.height)
+        let desiredCenterY = (1.0 - CGFloat(min(max(normalizedY, 0.0), 1.0))) * canvasSize.height
+        let captionTopY = captionReservedBandInCoreImage(canvasSize: canvasSize).maxY + safeMargin
+        let maxY = max(0, canvasSize.height - badgeSize.height - safeMargin)
+        let minY = min(captionTopY, maxY)
+        let y = min(max(minY, desiredCenterY - badgeSize.height / 2.0), maxY)
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Computes a bottom-left AppKit screen origin for `badgeSize` inside `screenFrame`, strictly
+    /// clamped inside `screenFrame` and guaranteed never to overlap the bottom caption band.
+    public static func captionSafeOriginInAppKit(
+        normalizedX: Double,
+        normalizedY: Double,
+        badgeSize: CGSize,
+        screenFrame: CGRect,
+        margin: CGFloat = 16
+    ) -> CGPoint {
+        let local = captionSafeOriginInCoreImage(
+            normalizedX: normalizedX,
+            normalizedY: normalizedY,
+            badgeSize: badgeSize,
+            canvasSize: screenFrame.size,
+            margin: margin
+        )
+        return CGPoint(x: screenFrame.origin.x + local.x, y: screenFrame.origin.y + local.y)
+    }
+
+    /// Converts an AppKit screen origin (bottom-left) of `badgeSize` back into top-left normalized
+    /// center coordinates `(normalizedX, normalizedY)` in `[0, 1]`.
+    public static func normalizedCenterFromAppKit(
+        origin: CGPoint,
+        badgeSize: CGSize,
+        screenFrame: CGRect
+    ) -> (x: Double, y: Double) {
+        let w = max(screenFrame.width, 1)
+        let h = max(screenFrame.height, 1)
+        let centerX = origin.x + badgeSize.width / 2.0 - screenFrame.origin.x
+        let centerYFromBottom = origin.y + badgeSize.height / 2.0 - screenFrame.origin.y
+        let normX = min(max(Double(centerX / w), 0.0), 1.0)
+        let normY = min(max(1.0 - Double(centerYFromBottom / h), 0.0), 1.0)
+        return (normX, normY)
+    }
+}
