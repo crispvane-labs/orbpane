@@ -289,7 +289,7 @@ public struct SettingsWindowView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.primaryText)
                             HStack(spacing: 10) {
-                                MonochromeButton("I Consent — Enable AI Captions", isActive: true) {
+                                MonochromeButton("I Consent — Enable AI Captions", isActive: false) {
                                     settingsStore.settings.captionsConsentGranted = true
                                     settingsStore.settings.captionsEnabled = true
                                     pendingConsentPrompt = false

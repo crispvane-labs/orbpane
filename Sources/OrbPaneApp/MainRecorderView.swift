@@ -68,14 +68,14 @@ public struct MainRecorderView: View {
             if let remaining = captureEngine.countdownSecondsRemaining {
                 MonochromeButton(
                     "Cancel Timer (\(remaining)s)",
-                    isActive: true
+                    isActive: false
                 ) {
                     captureEngine.cancelCountdown()
                 }
             } else if captureEngine.isRecording {
                 MonochromeButton(
                     "Stop Recording (\(captureEngine.formattedElapsedTime))",
-                    isActive: true
+                    isActive: false
                 ) {
                     Task { await captureEngine.stopRecording() }
                 }
@@ -102,7 +102,7 @@ public struct MainRecorderView: View {
                         Task { await captureEngine.refreshSources() }
                     }
 
-                    MonochromeButton("Choose Output Folder", isActive: captureEngine.outputFolderURL != nil) {
+                    MonochromeButton("Choose Output Folder", isActive: false) {
                         captureEngine.chooseOutputFolder()
                     }
                 }
@@ -152,7 +152,7 @@ public struct MainRecorderView: View {
                             }
                         }
                         if captureEngine.lastCaptionsSRTURL != nil {
-                            MonochromeButton("Reveal Captions (.srt)", isActive: true) {
+                            MonochromeButton("Reveal Captions (.srt)", isActive: false) {
                                 captureEngine.revealLastCaptionsInFinder()
                             }
                         }

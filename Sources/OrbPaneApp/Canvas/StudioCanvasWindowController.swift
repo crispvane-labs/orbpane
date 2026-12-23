@@ -263,11 +263,11 @@ private struct StudioCanvasRootView: View {
                     }
 
                     if let remaining = captureEngine.countdownSecondsRemaining {
-                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: true, minWidth: 132) {
+                        MonochromeButton("Cancel Timer (\(remaining)s)", isActive: false, minWidth: 132) {
                             captureEngine.cancelCountdown()
                         }
                     } else if captureEngine.isRecording {
-                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: true, minWidth: 132) {
+                        MonochromeButton("Stop Recording (\(captureEngine.formattedElapsedTime))", isActive: false, minWidth: 132) {
                             Task { await captureEngine.stopRecording() }
                         }
                     } else {
@@ -872,12 +872,12 @@ private struct StudioCanvasRootView: View {
                             HStack(spacing: 4) {
                                 Text(isSelected ? "✓ Slide \(idx + 1)" : "Slide \(idx + 1)")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(isSelected ? palette.buttonForeground : palette.primaryText)
+                                    .foregroundStyle(isSelected ? palette.primaryText : palette.buttonForeground)
                                 Spacer()
                                 if !slide.embeddedObjects.isEmpty {
                                     Text("\(slide.embeddedObjects.count)")
                                         .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(isSelected ? palette.buttonForeground : palette.secondaryText)
+                                        .foregroundStyle(isSelected ? palette.secondaryText : palette.buttonForeground)
                                 }
                             }
                             ZStack {
@@ -907,11 +907,11 @@ private struct StudioCanvasRootView: View {
                             .overlay(Rectangle().stroke(palette.borderColor, lineWidth: 1))
                         }
                         .padding(6)
-                        .background(isSelected ? palette.buttonBackground : palette.windowBackground)
+                        .background(isSelected ? palette.windowBackground : palette.buttonBackground)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(palette.borderColor, lineWidth: isSelected ? 2 : 1)
+                                .stroke(palette.borderColor, lineWidth: isSelected ? 1.75 : 1)
                         )
                     }
                     .buttonStyle(.plain)

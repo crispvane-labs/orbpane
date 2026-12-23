@@ -2,11 +2,17 @@ import AppKit
 import SwiftUI
 import OrbPaneCore
 
-/// Unconstrained NSPanel subclass that allows dragging and resizing the Custom Region box
-/// freely across ALL connected live displays without AppKit clamping it to a single screen.
+/// Multi-display NSPanel subclass that allows dragging and resizing the Custom Region box
+/// across ALL connected live displays while stopping every border strictly at the outer edges
+/// (minX, maxX, minY, maxY) of the connected display envelope.
 private final class MultiDisplayOverlayPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        frameRect
+        let bounds = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
+        let w = min(frameRect.width, bounds.width)
+        let h = min(frameRect.height, bounds.height)
+        let x = min(max(bounds.minX, frameRect.origin.x), max(bounds.minX, bounds.maxX - w))
+        let y = min(max(bounds.minY, frameRect.origin.y), max(bounds.minY, bounds.maxY - h))
+        return NSRect(x: x, y: y, width: w, height: h)
     }
 }
 
@@ -70,7 +76,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
 
         let overlayPanel = MultiDisplayOverlayPanel(
             contentRect: initialGlobal,
-            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -79,6 +85,7 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         overlayPanel.backgroundColor = .clear
         overlayPanel.hasShadow = false
         overlayPanel.isMovableByWindowBackground = true
+        overlayPanel.acceptsMouseMovedEvents = true
         overlayPanel.minSize = NSSize(width: 280, height: 200)
         overlayPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
@@ -414,7 +421,7 @@ private struct CustomRegionStopButtonView: View {
     let onStop: @MainActor () -> Void
 
     var body: some View {
-        MonochromeButton("Stop Recording", isActive: true, minWidth: 140) {
+        MonochromeButton("Stop Recording", isActive: false, minWidth: 140) {
             onStop()
         }
         .padding(2)
@@ -625,6 +632,10 @@ private final class BorderResizeNSView: NSView {
         self.edge = edge
         self.onDragDelta = onDragDelta
         super.init(frame: .zero)
+        wantsLayer = true
+        // Near-invisible 1% alpha fill ensures macOS WindowServer always hit-tests mouse hover
+        // and drag on this border strip rather than passing events through transparent pixels.
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.01).cgColor
     }
 
     required init?(coder: NSCoder) {
@@ -638,7 +649,25 @@ private final class BorderResizeNSView: NSView {
         }
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.white.withAlphaComponent(0.01).setFill()
+        dirtyRect.fill()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        window?.invalidateCursorRects(for: self)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -647,7 +676,7 @@ private final class BorderResizeNSView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate],
             owner: self,
             userInfo: nil
         )
@@ -665,6 +694,10 @@ private final class BorderResizeNSView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        resizeCursor.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
         resizeCursor.set()
     }
 
@@ -725,31 +758,35 @@ private struct RegionFrameOverlayView: View {
                         .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 3.5, dash: [10, 10], dashPhase: 10))
                 }
 
-                // 12pt interactive hover-cursor resize strips along all 4 borders (top, bottom, left, right)
-                // so hovering shows a two-headed arrow and dragging resizes any border even when flush with edges
+                // 16pt interactive hover-cursor resize strips along all 4 borders (top, bottom, left, right)
+                // so hovering anywhere on the dotted lines shows a two-headed arrow and dragging resizes that border
                 CustomRegionBorderResizeStrip(edge: .top) { dx, dy in
                     onResizeEdge(.top, dx, dy)
                 }
-                .frame(width: max(0, geo.size.width - 24), height: 12)
-                .position(x: geo.size.width / 2.0, y: 6)
+                .frame(width: geo.size.width, height: 16)
+                .position(x: geo.size.width / 2.0, y: 8)
+                .zIndex(10)
 
                 CustomRegionBorderResizeStrip(edge: .bottom) { dx, dy in
                     onResizeEdge(.bottom, dx, dy)
                 }
-                .frame(width: max(0, geo.size.width - 24), height: 12)
-                .position(x: geo.size.width / 2.0, y: max(6, geo.size.height - 6))
+                .frame(width: geo.size.width, height: 16)
+                .position(x: geo.size.width / 2.0, y: max(8, geo.size.height - 8))
+                .zIndex(10)
 
                 CustomRegionBorderResizeStrip(edge: .left) { dx, dy in
                     onResizeEdge(.left, dx, dy)
                 }
-                .frame(width: 12, height: max(0, geo.size.height - 24))
-                .position(x: 6, y: geo.size.height / 2.0)
+                .frame(width: 16, height: max(0, geo.size.height - 32))
+                .position(x: 8, y: geo.size.height / 2.0)
+                .zIndex(10)
 
                 CustomRegionBorderResizeStrip(edge: .right) { dx, dy in
                     onResizeEdge(.right, dx, dy)
                 }
-                .frame(width: 12, height: max(0, geo.size.height - 24))
-                .position(x: max(6, geo.size.width - 6), y: geo.size.height / 2.0)
+                .frame(width: 16, height: max(0, geo.size.height - 32))
+                .position(x: max(8, geo.size.width - 8), y: geo.size.height / 2.0)
+                .zIndex(10)
 
                 // Centered Custom Region controls
                 VStack(spacing: 8) {
@@ -768,7 +805,7 @@ private struct RegionFrameOverlayView: View {
                         )
 
                     HStack(spacing: 8) {
-                        MonochromeButton("Start Recording", isActive: true, action: onStartRecording)
+                        MonochromeButton("Start Recording", isActive: false, action: onStartRecording)
                         MonochromeButton(
                             settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
                             isActive: settingsStore.settings.pipEnabled
