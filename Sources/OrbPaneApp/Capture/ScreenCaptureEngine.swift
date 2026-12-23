@@ -1413,6 +1413,22 @@ public final class ScreenCaptureEngine: ObservableObject {
         if let extra = extraExcludedWindowIDsProvider?() {
             ownOverlayIDs.formUnion(extra)
         }
+        // Exclude ALL OrbPane overlay/floating/statusBar panels (including the floating
+        // timer/Start/Stop recorder widget regardless of window level) by excluding OrbPane
+        // as an application and only excepting standard layer-0 OrbPane app windows.
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if let ownApp = content.applications.first(where: { $0.processID == ownPID }) {
+            let allowedOwnWindows = content.windows.filter { win in
+                win.owningApplication?.processID == ownPID
+                    && win.windowLayer == 0
+                    && !ownOverlayIDs.contains(win.windowID)
+            }
+            return SCContentFilter(
+                display: display,
+                excludingApplications: [ownApp],
+                exceptingWindows: allowedOwnWindows
+            )
+        }
         return SCContentFilter(
             display: display,
             excludingWindows: content.windows.filter { ownOverlayIDs.contains($0.windowID) }
