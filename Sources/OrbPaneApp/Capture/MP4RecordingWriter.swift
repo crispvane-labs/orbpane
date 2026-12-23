@@ -46,6 +46,9 @@ public final class MP4RecordingWriter: @unchecked Sendable {
     private var sysClockOffset: CMTime?
     private var videoFrameCount = 0
     private var isFinished = false
+    private var isPaused = false
+    private var pauseStartedHostTime: CMTime = .invalid
+    private var accumulatedPauseDuration: CMTime = .zero
 
     private let overlayStateProvider: @Sendable () -> CompositorFrameState
     private let onFailure: @Sendable (String) -> Void
@@ -158,6 +161,28 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
     }
 
+    /// Pauses or resumes writing video, system audio, and microphone samples while subtracting
+    /// the paused duration from subsequent timestamps so the final MP4 plays seamlessly without gaps.
+    public func setPaused(_ paused: Bool) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        queue.async { [weak self] in
+            guard let self, !self.isFinished else { return }
+            if paused && !self.isPaused {
+                self.isPaused = true
+                self.pauseStartedHostTime = now
+            } else if !paused && self.isPaused {
+                if self.pauseStartedHostTime.isValid {
+                    let delta = CMTimeSubtract(now, self.pauseStartedHostTime)
+                    if delta.isNumeric && CMTimeCompare(delta, .zero) > 0 {
+                        self.accumulatedPauseDuration = CMTimeAdd(self.accumulatedPauseDuration, delta)
+                    }
+                }
+                self.pauseStartedHostTime = .invalid
+                self.isPaused = false
+            }
+        }
+    }
+
     public func appendVideo(_ sampleBuffer: CMSampleBuffer, state: CompositorFrameState) {
         guard CMSampleBufferIsValid(sampleBuffer),
               CMSampleBufferDataIsReady(sampleBuffer),
@@ -168,10 +193,11 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         let box = UncheckedSampleBuffer(value: sampleBuffer)
         let arrival = Self.hostSeconds()
         queue.async { [weak self] in
-            guard let self, self.canWrite() else { return }
+            guard let self, self.canWrite(), !self.isPaused else { return }
             guard let sourcePixelBuffer = CMSampleBufferGetImageBuffer(box.value) else { return }
-            let pts = CMSampleBufferGetPresentationTimeStamp(box.value)
-            guard pts.isNumeric else { return }
+            let rawPTS = CMSampleBufferGetPresentationTimeStamp(box.value)
+            guard rawPTS.isNumeric else { return }
+            let pts = CMTimeSubtract(rawPTS, self.accumulatedPauseDuration)
 
             if !self.sessionStarted {
                 self.sessionStartPTS = pts
@@ -243,6 +269,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
 
     private func repeatLastFrameIfContentIsStill() {
         guard canWrite(),
+              !isPaused,
               videoInput.isReadyForMoreMediaData,
               let source = lastSourcePixelBuffer,
               let realSeconds = pacer.lastRealPTS,
@@ -259,12 +286,13 @@ public final class MP4RecordingWriter: @unchecked Sendable {
     }
 
     /// Appends a pre-stitched multi-display CVPixelBuffer directly into the MP4 writer.
-    public func appendVideoPixelBuffer(_ pixelBuffer: CVPixelBuffer, at pts: CMTime, state: CompositorFrameState) {
-        guard pts.isNumeric else { return }
+    public func appendVideoPixelBuffer(_ pixelBuffer: CVPixelBuffer, at rawPTS: CMTime, state: CompositorFrameState) {
+        guard rawPTS.isNumeric else { return }
         let box = UncheckedPixelBuffer(value: pixelBuffer)
         let arrival = Self.hostSeconds()
         queue.async { [weak self] in
-            guard let self, self.canWrite() else { return }
+            guard let self, self.canWrite(), !self.isPaused else { return }
+            let pts = CMTimeSubtract(rawPTS, self.accumulatedPauseDuration)
 
             if !self.sessionStarted {
                 self.sessionStartPTS = pts
@@ -343,6 +371,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self,
                   !self.isFinished,
+                  !self.isPaused,
                   self.sessionStarted,
                   self.writer.status == .writing,
                   let input = self.systemAudioInput,
@@ -358,6 +387,7 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self,
                   !self.isFinished,
+                  !self.isPaused,
                   self.sessionStarted,
                   self.writer.status == .writing,
                   let input = self.micAudioInput,
@@ -383,7 +413,8 @@ public final class MP4RecordingWriter: @unchecked Sendable {
             clockOffset = seconds == 0 ? .zero : CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
         }
 
-        guard let offset = clockOffset, CMTimeCompare(offset, .zero) != 0 else {
+        let totalOffset = CMTimeAdd(clockOffset ?? .zero, accumulatedPauseDuration)
+        guard CMTimeCompare(totalOffset, .zero) != 0 else {
             return sample
         }
         var count: CMItemCount = 0
@@ -395,11 +426,11 @@ public final class MP4RecordingWriter: @unchecked Sendable {
         }
         for i in 0..<timing.count {
             if timing[i].presentationTimeStamp.isValid {
-                let shifted = CMTimeSubtract(timing[i].presentationTimeStamp, offset)
+                let shifted = CMTimeSubtract(timing[i].presentationTimeStamp, totalOffset)
                 timing[i].presentationTimeStamp = CMTimeMaximum(shifted, sessionStartPTS)
             }
             if timing[i].decodeTimeStamp.isValid {
-                let shifted = CMTimeSubtract(timing[i].decodeTimeStamp, offset)
+                let shifted = CMTimeSubtract(timing[i].decodeTimeStamp, totalOffset)
                 timing[i].decodeTimeStamp = CMTimeMaximum(shifted, sessionStartPTS)
             }
         }

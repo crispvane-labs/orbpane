@@ -392,6 +392,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     @Published public var selectedWindowID: CGWindowID?
 
     @Published public private(set) var isRecording: Bool = false
+    @Published public private(set) var isPaused: Bool = false
     @Published public private(set) var countdownSecondsRemaining: Int?
     @Published public private(set) var elapsedSeconds: Int = 0
     @Published public private(set) var statusMessage: String = "Ready to record"
@@ -441,6 +442,7 @@ public final class ScreenCaptureEngine: ObservableObject {
     private var activeSessionID: UUID?
     private var startupInterruption: String?
     private var recordingStartedAt: Date?
+    private var accumulatedActiveRecordingSeconds: TimeInterval = 0
     private var recordingActivity: (any NSObjectProtocol)?
     private var elapsedTimer: Timer?
     private var pointerPollTimer: Timer?
@@ -667,6 +669,33 @@ public final class ScreenCaptureEngine: ObservableObject {
             outlineColorHex: settings.virtualPointerOutlineColorHex,
             clickRingColorHex: settings.virtualPointerClickRingColorHex
         )
+    }
+
+    public func pauseRecording() {
+        guard isRecording, !isPaused else { return }
+        if let start = recordingStartedAt {
+            accumulatedActiveRecordingSeconds += Date().timeIntervalSince(start)
+        }
+        recordingStartedAt = nil
+        isPaused = true
+        activeWriter?.setPaused(true)
+        statusMessage = "Recording paused (\(formattedElapsedTime))"
+    }
+
+    public func resumeRecording() {
+        guard isRecording, isPaused else { return }
+        recordingStartedAt = Date()
+        isPaused = false
+        activeWriter?.setPaused(false)
+        statusMessage = "Recording resumed (\(formattedElapsedTime))"
+    }
+
+    public func togglePauseResumeRecording() {
+        if isPaused {
+            resumeRecording()
+        } else {
+            pauseRecording()
+        }
     }
 
     public func cancelCountdown() {
@@ -1266,6 +1295,7 @@ public final class ScreenCaptureEngine: ObservableObject {
             self.keystrokeHUDEnabled = settings.keystrokeHUDEnabled
             self.keystrokeFadeDuration = settings.keystrokeHUDFadeSeconds
             self.isRecording = true
+            self.isPaused = false
             self.elapsedSeconds = 0
             self.statusMessage = "Recording \(settings.captureMode.displayTitle) at \(settings.youtubeResolution.displayTitle)…"
             if settings.keystrokeHUDEnabled {
@@ -1321,6 +1351,7 @@ public final class ScreenCaptureEngine: ObservableObject {
         activeSessionID = nil
         isRecordingStudioCanvas = false
         isRecording = false
+        isPaused = false
         isFinalizing = true
 
         stopTimers()
@@ -1573,13 +1604,15 @@ public final class ScreenCaptureEngine: ObservableObject {
 
     private func startTimers() {
         stopTimers()
+        accumulatedActiveRecordingSeconds = 0
         recordingStartedAt = Date()
         // `.common` modes: default-mode timers stop while a menu is open or a control is being dragged,
         // which freezes the recorded pointer and makes a counted clock fall behind.
         let elapsed = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let start = self.recordingStartedAt, self.isRecording else { return }
-                let seconds = max(0, Int(Date().timeIntervalSince(start)))
+                guard let self, self.isRecording, !self.isPaused, let start = self.recordingStartedAt else { return }
+                let totalSeconds = self.accumulatedActiveRecordingSeconds + Date().timeIntervalSince(start)
+                let seconds = max(0, Int(totalSeconds))
                 if self.elapsedSeconds != seconds { self.elapsedSeconds = seconds }
 
                 let liveSettings = self.settingsStore?.settings ?? self.activeRecordingSettings

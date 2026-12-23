@@ -76,13 +76,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateMenuBarStatusWidget()
 
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             captureEngine.$isRecording,
+            captureEngine.$isPaused,
             captureEngine.$elapsedSeconds,
             captureEngine.$countdownSecondsRemaining
         )
         .receive(on: RunLoop.main)
-        .sink { [weak self] _, _, _ in
+        .sink { [weak self] _, _, _, _ in
             self?.updateMenuBarStatusWidget()
         }
         .store(in: &statusCancellables)
@@ -103,21 +104,49 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "OrbPane — Recording starts in \(remaining)s"
             statusMenuHeaderItem?.title = "Starting in \(remaining)s…"
             statusMenuPrimaryActionItem?.title = "Cancel Timer (\(remaining)s)"
-            showMenuBarAlwaysOnWidget(timerLabel: "\(remaining)s", actionLabel: "Cancel Timer", state: .countdown)
+            showMenuBarAlwaysOnWidget(
+                timerLabel: "\(remaining)s",
+                primaryActionLabel: "Cancel Timer",
+                showStopButton: false,
+                state: .countdown
+            )
         } else if captureEngine.isRecording {
             let duration = captureEngine.formattedElapsedTime
-            if let base = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "OrbPane Recording") {
-                let colored = base.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? base
-                colored.isTemplate = false
-                button.image = colored
+            if captureEngine.isPaused {
+                let img = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: "OrbPane Paused")
+                img?.isTemplate = true
+                button.image = img
+                button.imagePosition = .imageLeading
+                button.title = " \(duration)"
+                button.sizeToFit()
+                button.toolTip = "OrbPane — Paused (\(duration))"
+                statusMenuHeaderItem?.title = "Paused — \(duration)"
+                statusMenuPrimaryActionItem?.title = "Resume Recording (\(duration))"
+                showMenuBarAlwaysOnWidget(
+                    timerLabel: duration,
+                    primaryActionLabel: "Resume",
+                    showStopButton: true,
+                    state: .paused
+                )
+            } else {
+                if let base = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "OrbPane Recording") {
+                    let colored = base.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? base
+                    colored.isTemplate = false
+                    button.image = colored
+                }
+                button.imagePosition = .imageLeading
+                button.title = " \(duration)"
+                button.sizeToFit()
+                button.toolTip = "OrbPane — Recording (\(duration))"
+                statusMenuHeaderItem?.title = "Recording — \(duration)"
+                statusMenuPrimaryActionItem?.title = "Pause Recording (\(duration))"
+                showMenuBarAlwaysOnWidget(
+                    timerLabel: duration,
+                    primaryActionLabel: "Pause",
+                    showStopButton: true,
+                    state: .recording
+                )
             }
-            button.imagePosition = .imageLeading
-            button.title = " \(duration)"
-            button.sizeToFit()
-            button.toolTip = "OrbPane — Recording (\(duration))"
-            statusMenuHeaderItem?.title = "Recording — \(duration)"
-            statusMenuPrimaryActionItem?.title = "Stop Recording (\(duration))"
-            showMenuBarAlwaysOnWidget(timerLabel: duration, actionLabel: "Stop Recording", state: .recording)
         } else {
             let img = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "OrbPane")
             img?.isTemplate = true
@@ -128,7 +157,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "OrbPane — Ready to Record"
             statusMenuHeaderItem?.title = "OrbPane — Ready"
             statusMenuPrimaryActionItem?.title = "Start Recording"
-            showMenuBarAlwaysOnWidget(timerLabel: "00:00", actionLabel: "Start Recording", state: .idle)
+            showMenuBarAlwaysOnWidget(
+                timerLabel: "00:00",
+                primaryActionLabel: "Start Recording",
+                showStopButton: false,
+                state: .idle
+            )
         }
     }
 
@@ -137,16 +171,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// & 4 corners with a double-headed red arrow cursor.
     private func showMenuBarAlwaysOnWidget(
         timerLabel: String,
-        actionLabel: String,
+        primaryActionLabel: String,
+        showStopButton: Bool,
         state: MenuBarWidgetRecordingState
     ) {
         floatingRecorderWidget.showOrUpdate(
             timerLabel: timerLabel,
-            actionLabel: actionLabel,
+            primaryActionLabel: primaryActionLabel,
+            showStopButton: showStopButton,
             state: state,
             settingsStore: settingsStore,
-            onAction: { [weak self] in
+            onPrimaryAction: { [weak self] in
                 self?.menuBarPrimaryAction()
+            },
+            onStopAction: { [weak self] in
+                self?.menuBarStopAction()
             }
         )
     }
@@ -159,9 +198,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if captureEngine.countdownSecondsRemaining != nil {
             captureEngine.cancelCountdown()
         } else if captureEngine.isRecording {
-            Task { @MainActor in
-                await captureEngine.stopRecording()
-            }
+            captureEngine.togglePauseResumeRecording()
         } else if captureEngine.startActiveCustomRegionIfPresented() {
             // Started Custom Region recording directly from the open Custom Region selector
             return
@@ -176,6 +213,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 await captureEngine.startRecording(settings: settingsStore.settings)
             }
+        }
+    }
+
+    @objc private func menuBarStopAction() {
+        guard captureEngine.isRecording else { return }
+        Task { @MainActor in
+            await captureEngine.stopRecording()
         }
     }
 

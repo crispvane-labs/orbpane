@@ -19,8 +19,6 @@ private final class MultiDisplayOverlayPanel: NSPanel {
 @MainActor
 public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private var resizeHandlePanel: NSPanel?
-    private var moveHandlePanel: NSPanel?
     private var hiddenWindows: [NSWindow] = []
     private var pendingStartCallback: (() -> Void)?
 
@@ -122,6 +120,12 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
             onResizeEdge: { [weak self] edge, dx, dy in
                 self?.resizeEdge(edge, deltaX: dx, deltaY: dy)
             },
+            onMoveBox: { [weak self] dx, dy in
+                self?.movePanelBy(deltaX: dx, deltaY: dy)
+            },
+            onResizeBox: { [weak self] dx, dy in
+                self?.resizePanelBy(deltaX: dx, deltaY: dy)
+            },
             onCancel: { [weak self] in
                 self?.dismissAndRestoreWindows()
                 onCancel()
@@ -132,65 +136,11 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         overlayPanel.delegate = self
         overlayPanel.makeKeyAndOrderFront(nil)
         self.panel = overlayPanel
-
-        // Companion "Reposition" (4-way arrow) + "Resize" (⤢) buttons positioned side-by-side
-        // at the top-right corner OUTSIDE the Custom Region box without overlapping each other
-        let handleSize = NSSize(width: 34, height: 34)
-        let origins = Self.outsideTopRightHandleOrigins(
-            for: overlayPanel.frame,
-            handleSize: handleSize
-        )
-
-        let movePanel = MultiDisplayOverlayPanel(
-            contentRect: NSRect(origin: origins.moveOrigin, size: handleSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        movePanel.level = .statusBar
-        movePanel.isOpaque = false
-        movePanel.backgroundColor = .clear
-        movePanel.hasShadow = true
-        movePanel.sharingType = .none
-        movePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        movePanel.contentView = FirstMouseDragHandleView(
-            frame: NSRect(origin: .zero, size: handleSize),
-            badge: AnyView(CustomRegionRepositionSymbolBadge())
-        ) { [weak self] dx, dy in
-            self?.movePanelBy(deltaX: dx, deltaY: dy)
-        }
-        movePanel.orderFrontRegardless()
-        self.moveHandlePanel = movePanel
-
-        let handlePanel = MultiDisplayOverlayPanel(
-            contentRect: NSRect(origin: origins.resizeOrigin, size: handleSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        handlePanel.level = .statusBar
-        handlePanel.isOpaque = false
-        handlePanel.backgroundColor = .clear
-        handlePanel.hasShadow = true
-        handlePanel.sharingType = .none
-        handlePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        handlePanel.contentView = FirstMouseDragHandleView(
-            frame: NSRect(origin: .zero, size: handleSize),
-            badge: AnyView(CustomRegionResizeSymbolBadge())
-        ) { [weak self] dx, dy in
-            self?.resizePanelBy(deltaX: dx, deltaY: dy)
-        }
-        handlePanel.orderFrontRegardless()
-        self.resizeHandlePanel = handlePanel
     }
 
-    public func windowDidMove(_ notification: Notification) {
-        syncOutsideHandlePositions()
-    }
+    public func windowDidMove(_ notification: Notification) {}
 
-    public func windowDidResize(_ notification: Notification) {
-        syncOutsideHandlePositions()
-    }
+    public func windowDidResize(_ notification: Notification) {}
 
     private func movePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
         guard let overlayPanel = panel else { return }
@@ -203,7 +153,6 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let nextX = min(max(minX, current.origin.x + deltaX), maxX)
         let nextY = min(max(minY, current.origin.y + deltaY), maxY)
         overlayPanel.setFrame(NSRect(x: nextX, y: nextY, width: current.width, height: current.height), display: true)
-        syncOutsideHandlePositions()
     }
 
     private func resizePanelBy(deltaX: CGFloat, deltaY: CGFloat) {
@@ -220,7 +169,6 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         let nextH = min(max(minH, current.height + deltaY), maxH)
         let nextFrame = NSRect(origin: current.origin, size: NSSize(width: nextW, height: nextH))
         overlayPanel.setFrame(nextFrame, display: true)
-        syncOutsideHandlePositions()
     }
 
     private func resizeEdge(_ edge: CustomRegionBorderEdge, deltaX: CGFloat, deltaY: CGFloat) {
@@ -259,58 +207,6 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         }
 
         overlayPanel.setFrame(NSRect(x: nextX, y: nextY, width: nextW, height: nextH), display: true)
-        syncOutsideHandlePositions()
-    }
-
-    private func syncOutsideHandlePositions() {
-        guard let overlayPanel = panel else { return }
-        let handleSize = resizeHandlePanel?.frame.size ?? NSSize(width: 34, height: 34)
-        let origins = Self.outsideTopRightHandleOrigins(
-            for: overlayPanel.frame,
-            handleSize: handleSize
-        )
-        moveHandlePanel?.setFrameOrigin(origins.moveOrigin)
-        resizeHandlePanel?.setFrameOrigin(origins.resizeOrigin)
-    }
-
-    private static func outsideTopRightHandleOrigins(
-        for boxFrame: NSRect,
-        handleSize: NSSize
-    ) -> (moveOrigin: CGPoint, resizeOrigin: CGPoint) {
-        let unionFrame = MultiDisplayRegionMath.unionFrame(of: NSScreen.screens.map(\.frame))
-        let gap: CGFloat = 6
-        let pairSpacing: CGFloat = 6
-        let totalPairWidth = handleSize.width * 2 + pairSpacing
-
-        // Prefer directly above the top-right corner outside the box: [Reposition] [Resize]
-        let aboveY = boxFrame.maxY + gap
-        if aboveY + handleSize.height <= unionFrame.maxY {
-            let rightEdge = min(boxFrame.maxX + gap + handleSize.width, unionFrame.maxX)
-            let startX = max(unionFrame.minX, rightEdge - totalPairWidth)
-            return (
-                moveOrigin: CGPoint(x: startX, y: aboveY),
-                resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: aboveY)
-            )
-        }
-
-        // If box touches top edge of union displays, stack vertically immediately to the right
-        let rightX = boxFrame.maxX + gap
-        if rightX + handleSize.width <= unionFrame.maxX {
-            let topY = min(unionFrame.maxY - handleSize.height, boxFrame.maxY - handleSize.height)
-            let lowerY = max(unionFrame.minY, topY - handleSize.height - pairSpacing)
-            return (
-                moveOrigin: CGPoint(x: rightX, y: topY),
-                resizeOrigin: CGPoint(x: rightX, y: lowerY)
-            )
-        }
-
-        // Fallback: side-by-side cleanly clamped to union bounds top-right
-        let startX = max(unionFrame.minX, unionFrame.maxX - totalPairWidth)
-        let clampedY = max(unionFrame.minY, unionFrame.maxY - handleSize.height)
-        return (
-            moveOrigin: CGPoint(x: startX, y: clampedY),
-            resizeOrigin: CGPoint(x: startX + handleSize.width + pairSpacing, y: clampedY)
-        )
     }
 
     public func dismiss() {
@@ -318,10 +214,6 @@ public final class RegionSelectionOverlayController: NSObject, NSWindowDelegate 
         panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
-        moveHandlePanel?.orderOut(nil)
-        moveHandlePanel = nil
-        resizeHandlePanel?.orderOut(nil)
-        resizeHandlePanel = nil
     }
 
     public func restoreHiddenWindows() {
@@ -435,6 +327,7 @@ private final class FirstMouseDragHandleView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
         lastScreenPoint = NSEvent.mouseLocation
@@ -704,11 +597,28 @@ private final class BorderResizeNSView: NSView {
     }
 }
 
+private struct CustomRegionInBoxDragHandle: NSViewRepresentable {
+    let badge: AnyView
+    let onDragDelta: (CGFloat, CGFloat) -> Void
+
+    func makeNSView(context: Context) -> FirstMouseDragHandleView {
+        FirstMouseDragHandleView(
+            frame: NSRect(x: 0, y: 0, width: 32, height: 32),
+            badge: badge,
+            onDragDelta: onDragDelta
+        )
+    }
+
+    func updateNSView(_ nsView: FirstMouseDragHandleView, context: Context) {}
+}
+
 private struct RegionFrameOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var pipEngine: WebcamPiPEngine
     @ObservedObject var settingsStore: AppSettingsStore
     let onResizeEdge: (CustomRegionBorderEdge, CGFloat, CGFloat) -> Void
+    let onMoveBox: (CGFloat, CGFloat) -> Void
+    let onResizeBox: (CGFloat, CGFloat) -> Void
     let onCancel: () -> Void
 
     @State private var dragStartX: CGFloat?
@@ -760,7 +670,38 @@ private struct RegionFrameOverlayView: View {
                 .position(x: max(8, geo.size.width - 8), y: geo.size.height / 2.0)
                 .zIndex(10)
 
-                // Centered Custom Region controls
+                // Inside top-right controls: [Resize ⤢] [Reposition ✥] [Cancel ×]
+                // Auto-hidden when Start Recording is clicked and never captured in final video output.
+                HStack(spacing: 6) {
+                    CustomRegionInBoxDragHandle(
+                        badge: AnyView(CustomRegionResizeSymbolBadge()),
+                        onDragDelta: onResizeBox
+                    )
+                    .frame(width: 32, height: 32)
+
+                    CustomRegionInBoxDragHandle(
+                        badge: AnyView(CustomRegionRepositionSymbolBadge()),
+                        onDragDelta: onMoveBox
+                    )
+                    .frame(width: 32, height: 32)
+
+                    Button(action: onCancel) {
+                        ZStack {
+                            Circle()
+                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
+                                .frame(width: 30, height: 30)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Color.white)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Cancel Custom Region")
+                }
+                .position(x: max(60, geo.size.width - 66), y: 28)
+                .zIndex(30)
+
+                // Centered Custom Region controls (PiP On/Off toggle)
                 VStack(spacing: 8) {
                     Text("Drag or resize edges to set Custom Region (\(Int(geo.size.width)) × \(Int(geo.size.height)) pt)")
                         .font(.system(size: 12, weight: .bold))
@@ -776,21 +717,18 @@ private struct RegionFrameOverlayView: View {
                                 )
                         )
 
-                    HStack(spacing: 8) {
-                        MonochromeButton(
-                            settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
-                            isActive: settingsStore.settings.pipEnabled
-                        ) {
-                            settingsStore.settings.pipEnabled.toggle()
-                            if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
-                                pipEngine.syncConfig(from: settingsStore.settings)
-                                Task { await pipEngine.start() }
-                            }
+                    MonochromeButton(
+                        settingsStore.settings.pipEnabled ? "PiP On" : "PiP Off",
+                        isActive: settingsStore.settings.pipEnabled
+                    ) {
+                        settingsStore.settings.pipEnabled.toggle()
+                        if settingsStore.settings.pipEnabled && !pipEngine.isRunning {
+                            pipEngine.syncConfig(from: settingsStore.settings)
+                            Task { await pipEngine.start() }
                         }
-                        MonochromeButton("Cancel", isActive: false, action: onCancel)
                     }
                 }
-                .position(x: geo.size.width / 2.0, y: max(56, geo.size.height * 0.24))
+                .position(x: geo.size.width / 2.0, y: max(64, geo.size.height * 0.24))
 
                 // Live bounded PiP webcam bubble strictly inside the Custom Region box!
                 // Defaults to bottom-right corner and auto-repositions as the box resizes,

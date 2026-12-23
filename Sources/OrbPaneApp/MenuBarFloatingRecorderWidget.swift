@@ -6,6 +6,7 @@ public enum MenuBarWidgetRecordingState: Equatable {
     case idle
     case countdown
     case recording
+    case paused
 }
 
 private enum WidgetResizeZone: Equatable {
@@ -114,10 +115,13 @@ private final class FloatingRecorderWidgetHostView: NSView {
     private var dragStartMouse: NSPoint?
     private var dragStartFrame: NSRect?
     private var didMoveBeyondClickThreshold = false
-    private var buttonHitRectInView: NSRect = .zero
+    private var primaryButtonHitRectInView: NSRect = .zero
+    private var stopButtonHitRectInView: NSRect = .zero
+    private var currentState: MenuBarWidgetRecordingState = .idle
 
     var onFrameChanged: ((NSRect) -> Void)?
-    var onActionClicked: (() -> Void)?
+    var onPrimaryActionClicked: (() -> Void)?
+    var onStopActionClicked: (() -> Void)?
 
     private let minSize = NSSize(width: 150, height: 24)
     private let maxSize = NSSize(width: 520, height: 96)
@@ -137,6 +141,7 @@ private final class FloatingRecorderWidgetHostView: NSView {
     }
 
     func updateContent(_ rootView: FloatingRecorderWidgetContentView) {
+        currentState = rootView.state
         hostingView.rootView = rootView
     }
 
@@ -228,14 +233,33 @@ private final class FloatingRecorderWidgetHostView: NSView {
         dragStartFrame = win.frame
         didMoveBeyondClickThreshold = false
 
-        // Right ~55% of the interior is the Start/Stop Recording button area
         let inset: CGFloat = 6.5
-        buttonHitRectInView = NSRect(
-            x: bounds.width * 0.40,
-            y: inset,
-            width: max(0, bounds.width * 0.60 - inset),
-            height: max(0, bounds.height - inset * 2)
-        )
+        if currentState == .recording || currentState == .paused {
+            // [Timer ~36%] [Pause/Resume ~34%] [Stop ~30%]
+            let primaryStart = bounds.width * 0.36
+            let stopStart = bounds.width * 0.70
+            primaryButtonHitRectInView = NSRect(
+                x: primaryStart,
+                y: inset,
+                width: max(0, stopStart - primaryStart),
+                height: max(0, bounds.height - inset * 2)
+            )
+            stopButtonHitRectInView = NSRect(
+                x: stopStart,
+                y: inset,
+                width: max(0, bounds.width - stopStart - inset),
+                height: max(0, bounds.height - inset * 2)
+            )
+        } else {
+            // [Timer ~40%] [Start Recording / Cancel Timer ~60%]
+            primaryButtonHitRectInView = NSRect(
+                x: bounds.width * 0.40,
+                y: inset,
+                width: max(0, bounds.width * 0.60 - inset),
+                height: max(0, bounds.height - inset * 2)
+            )
+            stopButtonHitRectInView = .zero
+        }
 
         if activeZone != .none {
             RedResizeCursorFactory.cursor(for: activeZone).set()
@@ -332,7 +356,8 @@ private final class FloatingRecorderWidgetHostView: NSView {
     override func mouseUp(with event: NSEvent) {
         let localPt = convert(event.locationInWindow, from: nil)
         let wasSimpleClick = !didMoveBeyondClickThreshold && activeZone == .none
-        let clickedButton = wasSimpleClick && buttonHitRectInView.contains(localPt)
+        let clickedStop = wasSimpleClick && stopButtonHitRectInView.contains(localPt)
+        let clickedPrimary = wasSimpleClick && !clickedStop && primaryButtonHitRectInView.contains(localPt)
 
         dragStartMouse = nil
         dragStartFrame = nil
@@ -340,29 +365,32 @@ private final class FloatingRecorderWidgetHostView: NSView {
         didMoveBeyondClickThreshold = false
         updateCursor(for: localPt)
 
-        if clickedButton {
-            onActionClicked?()
+        if clickedStop {
+            onStopActionClicked?()
+        } else if clickedPrimary {
+            onPrimaryActionClicked?()
         }
     }
 }
 
 private struct FloatingRecorderWidgetContentView: View {
     let timerLabel: String
-    let actionLabel: String
+    let primaryActionLabel: String
+    let showStopButton: Bool
     let state: MenuBarWidgetRecordingState
 
     var body: some View {
         GeometryReader { geo in
-            let scale = max(0.82, min(geo.size.height / 28.0, geo.size.width / 190.0))
+            let scale = max(0.82, min(geo.size.height / 28.0, geo.size.width / 210.0))
             let dotSize = max(6, 7.5 * scale)
             let timerFontSize = max(10, 12.0 * scale)
-            let buttonFontSize = max(9.5, 11.5 * scale)
+            let buttonFontSize = max(9.5, 11.0 * scale)
             let cornerRadius = min(geo.size.height / 2.0, 14 * scale)
 
-            HStack(spacing: max(5, 7 * scale)) {
+            HStack(spacing: max(4, 6 * scale)) {
                 HStack(spacing: max(3.5, 5 * scale)) {
                     Circle()
-                        .fill(state == .recording ? Color.red : Color.white)
+                        .fill(state == .recording ? Color.red : (state == .paused ? Color.yellow : Color.white))
                         .frame(width: dotSize, height: dotSize)
                     Text(timerLabel)
                         .font(.system(size: timerFontSize, weight: .bold).monospacedDigit())
@@ -374,19 +402,35 @@ private struct FloatingRecorderWidgetContentView: View {
 
                 Spacer(minLength: 2)
 
-                Text(actionLabel)
-                    .font(.system(size: buttonFontSize, weight: .bold))
-                    .foregroundStyle(Color.black)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.horizontal, max(7, 10 * scale))
-                    .frame(maxHeight: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: max(5, cornerRadius - 4), style: .continuous)
-                            .fill(Color.white)
-                    )
-                    .padding(.trailing, max(3, 4 * scale))
-                    .padding(.vertical, max(2.5, 3.5 * scale))
+                HStack(spacing: max(4, 5 * scale)) {
+                    Text(primaryActionLabel)
+                        .font(.system(size: buttonFontSize, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, max(7, 9 * scale))
+                        .frame(maxHeight: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: max(5, cornerRadius - 4), style: .continuous)
+                                .fill(Color.white)
+                        )
+
+                    if showStopButton {
+                        Text("Stop")
+                            .font(.system(size: buttonFontSize, weight: .bold))
+                            .foregroundStyle(Color.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .padding(.horizontal, max(7, 9 * scale))
+                            .frame(maxHeight: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: max(5, cornerRadius - 4), style: .continuous)
+                                    .fill(Color.white)
+                            )
+                    }
+                }
+                .padding(.trailing, max(3, 4 * scale))
+                .padding(.vertical, max(2.5, 3.5 * scale))
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .background(
@@ -407,7 +451,6 @@ public final class MenuBarFloatingRecorderWidgetController {
     private var panel: NSPanel?
     private var hostView: FloatingRecorderWidgetHostView?
     private weak var settingsStore: AppSettingsStore?
-    private var onAction: (() -> Void)?
 
     public init() {}
 
@@ -418,23 +461,26 @@ public final class MenuBarFloatingRecorderWidgetController {
 
     public func showOrUpdate(
         timerLabel: String,
-        actionLabel: String,
+        primaryActionLabel: String,
+        showStopButton: Bool,
         state: MenuBarWidgetRecordingState,
         settingsStore: AppSettingsStore,
-        onAction: @escaping () -> Void
+        onPrimaryAction: @escaping () -> Void,
+        onStopAction: @escaping () -> Void
     ) {
         self.settingsStore = settingsStore
-        self.onAction = onAction
 
         let content = FloatingRecorderWidgetContentView(
             timerLabel: timerLabel,
-            actionLabel: actionLabel,
+            primaryActionLabel: primaryActionLabel,
+            showStopButton: showStopButton,
             state: state
         )
 
         if let existing = panel, let hostView {
             hostView.updateContent(content)
-            hostView.onActionClicked = onAction
+            hostView.onPrimaryActionClicked = onPrimaryAction
+            hostView.onStopActionClicked = onStopAction
             if !existing.isVisible {
                 existing.orderFrontRegardless()
             }
@@ -446,7 +492,8 @@ public final class MenuBarFloatingRecorderWidgetController {
             rootView: content,
             frame: NSRect(origin: .zero, size: initialFrame.size)
         )
-        host.onActionClicked = onAction
+        host.onPrimaryActionClicked = onPrimaryAction
+        host.onStopActionClicked = onStopAction
         host.onFrameChanged = { [weak self] newFrame in
             self?.persistFrame(newFrame)
         }
